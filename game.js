@@ -293,6 +293,182 @@ function addTree(x, z, scale, seed, castShadow = true) {
   scene.add(tree);
 }
 
+function drawDeckGraphic(context, style) {
+  const { width, height } = context.canvas;
+  const roundedPath = (inset, radius) => {
+    context.beginPath();
+    context.moveTo(inset + radius, inset);
+    context.lineTo(width - inset - radius, inset);
+    context.quadraticCurveTo(width - inset, inset, width - inset, inset + radius);
+    context.lineTo(width - inset, height - inset - radius);
+    context.quadraticCurveTo(width - inset, height - inset, width - inset - radius, height - inset);
+    context.lineTo(inset + radius, height - inset);
+    context.quadraticCurveTo(inset, height - inset, inset, height - inset - radius);
+    context.lineTo(inset, inset + radius);
+    context.quadraticCurveTo(inset, inset, inset + radius, inset);
+    context.closePath();
+  };
+
+  context.clearRect(0, 0, width, height);
+  context.save();
+  roundedPath(0, 24);
+  context.clip();
+
+  const background = context.createLinearGradient(0, 0, width, height);
+  background.addColorStop(0, "#202b28");
+  background.addColorStop(0.52, "#29302b");
+  background.addColorStop(1, "#161d1b");
+  context.fillStyle = background;
+  context.fillRect(0, 0, width, height);
+
+  context.textAlign = "center";
+  context.textBaseline = "middle";
+  context.fillStyle = "#f0e2c2";
+  context.font = "700 30px Arial, sans-serif";
+  context.fillText("CONCRETE", width / 2, 115);
+  context.fillStyle = style.accent;
+  context.font = "900 53px Arial, sans-serif";
+  context.fillText("DREAMS", width / 2, 177);
+  context.fillStyle = "#c5b99c";
+  context.font = "600 17px Arial, sans-serif";
+  context.fillText("SKATEBOARD CO.  /  CITY SERIES", width / 2, 229);
+
+  context.strokeStyle = style.accent;
+  context.lineWidth = 5;
+  context.beginPath();
+  context.moveTo(92, 267);
+  context.lineTo(width - 92, 267);
+  context.stroke();
+
+  const sunX = width / 2;
+  const sunY = 695;
+  const sunRadius = 182;
+  const sun = context.createRadialGradient(sunX - 40, sunY - 55, 8, sunX, sunY, sunRadius);
+  sun.addColorStop(0, "#f5e3b7");
+  sun.addColorStop(0.45, style.accent);
+  sun.addColorStop(1, style.color);
+  context.fillStyle = sun;
+  context.beginPath();
+  context.arc(sunX, sunY, sunRadius, 0, Math.PI * 2);
+  context.fill();
+
+  context.save();
+  context.beginPath();
+  context.arc(sunX, sunY, sunRadius, 0, Math.PI * 2);
+  context.clip();
+  context.fillStyle = "rgba(30, 39, 36, 0.72)";
+  for (let i = 0; i < 7; i++) {
+    const stripeY = sunY + 36 + i * 22;
+    context.fillRect(sunX - sunRadius, stripeY, sunRadius * 2, 8 + i);
+  }
+  context.restore();
+
+  context.fillStyle = "#1c2522";
+  const buildings = [
+    [24, 927, 61, 190], [91, 985, 46, 132], [145, 889, 72, 228],
+    [221, 963, 57, 155], [285, 915, 68, 204], [359, 974, 51, 142], [416, 901, 72, 215],
+  ];
+  for (const [x, y, buildingWidth, buildingHeight] of buildings) {
+    context.fillRect(x, y, buildingWidth, buildingHeight);
+    context.fillStyle = style.accent;
+    context.globalAlpha = 0.72;
+    for (let row = y + 22; row < y + buildingHeight - 12; row += 31) {
+      for (let col = x + 12; col < x + buildingWidth - 8; col += 22) {
+        context.fillRect(col, row, 7, 10);
+      }
+    }
+    context.globalAlpha = 1;
+    context.fillStyle = "#1c2522";
+  }
+
+  context.fillStyle = "#35403b";
+  context.beginPath();
+  context.moveTo(34, 1095);
+  context.lineTo(34, 1307);
+  context.bezierCurveTo(34, 1398, 151, 1392, 187, 1293);
+  context.bezierCurveTo(207, 1235, 226, 1214, 256, 1214);
+  context.bezierCurveTo(286, 1214, 305, 1235, 325, 1293);
+  context.bezierCurveTo(361, 1392, 478, 1398, 478, 1307);
+  context.lineTo(478, 1095);
+  context.lineTo(447, 1095);
+  context.lineTo(447, 1294);
+  context.bezierCurveTo(447, 1341, 393, 1349, 365, 1277);
+  context.bezierCurveTo(336, 1203, 307, 1178, 256, 1178);
+  context.bezierCurveTo(205, 1178, 176, 1203, 147, 1277);
+  context.bezierCurveTo(119, 1349, 65, 1341, 65, 1294);
+  context.lineTo(65, 1095);
+  context.closePath();
+  context.fill();
+
+  context.strokeStyle = style.accent;
+  context.lineWidth = 9;
+  context.lineCap = "round";
+  context.beginPath();
+  context.moveTo(49, 1101);
+  context.lineTo(49, 1306);
+  context.bezierCurveTo(49, 1370, 143, 1371, 172, 1285);
+  context.moveTo(463, 1101);
+  context.lineTo(463, 1306);
+  context.bezierCurveTo(463, 1370, 369, 1371, 340, 1285);
+  context.stroke();
+
+  context.strokeStyle = "#e9dec6";
+  context.lineWidth = 17;
+  context.beginPath();
+  context.moveTo(256, 1066);
+  context.lineTo(239, 1128);
+  context.lineTo(265, 1167);
+  context.moveTo(244, 1093);
+  context.lineTo(213, 1121);
+  context.moveTo(246, 1157);
+  context.lineTo(226, 1200);
+  context.moveTo(262, 1164);
+  context.lineTo(286, 1195);
+  context.stroke();
+  context.fillStyle = "#e9dec6";
+  context.beginPath();
+  context.arc(260, 1044, 18, 0, Math.PI * 2);
+  context.fill();
+  context.strokeStyle = "#e9dec6";
+  context.lineWidth = 9;
+  context.beginPath();
+  context.moveTo(211, 1210);
+  context.lineTo(292, 1210);
+  context.stroke();
+  for (const wheelX of [224, 279]) {
+    context.fillStyle = style.accent;
+    context.beginPath();
+    context.arc(wheelX, 1221, 8, 0, Math.PI * 2);
+    context.fill();
+  }
+
+  context.fillStyle = "#f0e2c2";
+  context.font = "700 29px Arial, sans-serif";
+  context.fillText("EAST YARD", width / 2, 1483);
+  context.fillStyle = style.accent;
+  context.font = "600 17px Arial, sans-serif";
+  context.fillText("AFTER HOURS  /  7-PLY MAPLE", width / 2, 1532);
+
+  for (let i = 0; i < 90; i++) {
+    const x = (i * 173) % width;
+    const y = (i * 317) % height;
+    context.fillStyle = i % 2 ? "rgba(255, 246, 222, 0.035)" : "rgba(0, 0, 0, 0.045)";
+    context.fillRect(x, y, 2 + i % 4, 2 + (i * 3) % 5);
+  }
+  context.restore();
+
+  context.save();
+  roundedPath(13, 30);
+  context.strokeStyle = style.accent;
+  context.lineWidth = 7;
+  context.stroke();
+  roundedPath(25, 34);
+  context.strokeStyle = "rgba(240, 226, 194, 0.68)";
+  context.lineWidth = 2;
+  context.stroke();
+  context.restore();
+}
+
 function makeBoard() {
   const group = new THREE.Group();
   const wheels = [];
@@ -315,7 +491,6 @@ function makeBoard() {
   deck.receiveShadow = true;
   group.add(deck);
 
-  const graphicAccentMaterial = new THREE.MeshStandardMaterial({ color: colors.decks[selectedDeck].accent, roughness: 0.68 });
   const graphicDarkMaterial = new THREE.MeshStandardMaterial({ color: "#222724", roughness: 0.82 });
   const addGraphicShape = (shape, material, y) => {
     const mesh = new THREE.Mesh(new THREE.ShapeGeometry(shape), material);
@@ -341,47 +516,35 @@ function makeBoard() {
     shape.quadraticCurveTo(-x, -z, -x + radius, -z);
     return shape;
   };
-  const addPolygon = (points, material, y) => {
-    const shape = new THREE.Shape();
-    shape.moveTo(points[0][0], points[0][1]);
-    for (let i = 1; i < points.length; i++) shape.lineTo(points[i][0], points[i][1]);
-    shape.closePath();
-    return addGraphicShape(shape, material, y);
-  };
-  const addCircle = (radius, material, y) => {
-    const mesh = new THREE.Mesh(new THREE.CircleGeometry(radius, 32), material);
-    mesh.rotation.x = -Math.PI / 2;
-    mesh.position.y = y;
-    mesh.castShadow = false;
-    mesh.receiveShadow = false;
-    group.add(mesh);
-    return mesh;
-  };
-
-  addGraphicShape(roundedPanel(0.52, 1.68, 0.2), graphicDarkMaterial, 0.086);
-  addGraphicShape(roundedPanel(0.49, 1.64, 0.19), graphicAccentMaterial, 0.088);
-  addGraphicShape(roundedPanel(0.455, 1.605, 0.17), graphicDarkMaterial, 0.09);
-  for (const x of [-0.185, 0.185]) {
-    const pinstripe = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.006, 1.3), graphicAccentMaterial);
-    pinstripe.position.set(x, 0.093, 0);
-    group.add(pinstripe);
+  const graphicWidth = 0.455;
+  const graphicLength = 1.605;
+  const graphicCanvas = document.createElement("canvas");
+  graphicCanvas.width = 512;
+  graphicCanvas.height = 1792;
+  const graphicContext = graphicCanvas.getContext("2d");
+  if (!graphicContext) throw new Error("Could not create the skateboard graphic canvas.");
+  drawDeckGraphic(graphicContext, colors.decks[selectedDeck]);
+  const graphicTexture = new THREE.CanvasTexture(graphicCanvas);
+  graphicTexture.colorSpace = THREE.SRGBColorSpace;
+  const graphicGeometry = new THREE.ShapeGeometry(roundedPanel(graphicWidth, graphicLength, 0.17));
+  const positions = graphicGeometry.attributes.position;
+  const uvs = graphicGeometry.attributes.uv;
+  for (let i = 0; i < positions.count; i++) {
+    uvs.setXY(
+      i,
+      (positions.getX(i) + graphicWidth / 2) / graphicWidth,
+      (positions.getY(i) + graphicLength / 2) / graphicLength,
+    );
   }
-  addPolygon([
-    [0, 0.57], [0.16, 0.36], [0.09, 0.1], [0.16, -0.16],
-    [0, -0.57], [-0.16, -0.16], [-0.09, 0.1], [-0.16, 0.36],
-  ], graphicAccentMaterial, 0.095);
-  addCircle(0.155, graphicDarkMaterial, 0.098);
-  addCircle(0.125, graphicAccentMaterial, 0.101);
-  addPolygon([
-    [0, 0.105], [0.035, 0.035], [0.105, 0], [0.035, -0.035],
-    [0, -0.105], [-0.035, -0.035], [-0.105, 0], [-0.035, 0.035],
-  ], graphicDarkMaterial, 0.104);
-  for (const z of [-0.59, 0.59]) {
-    addPolygon([
-      [-0.12, z - 0.045], [0, z + 0.045], [0.12, z - 0.045],
-      [0.085, z - 0.045], [0, z - 0.005], [-0.085, z - 0.045],
-    ], graphicAccentMaterial, 0.095);
-  }
+  graphicGeometry.rotateX(-Math.PI / 2);
+  const graphic = new THREE.Mesh(
+    graphicGeometry,
+    new THREE.MeshStandardMaterial({ map: graphicTexture, roughness: 0.82 }),
+  );
+  graphic.position.y = 0.091;
+  graphic.castShadow = false;
+  graphic.receiveShadow = false;
+  group.add(graphic);
 
   const truckMaterial = materials.darkSteel;
   for (const z of [-0.59, 0.59]) {
@@ -400,7 +563,10 @@ function makeBoard() {
     }
   }
   group.userData.deckMaterial = deckMaterial;
-  group.userData.graphicAccentMaterial = graphicAccentMaterial;
+  group.userData.updateGraphic = (style) => {
+    drawDeckGraphic(graphicContext, style);
+    graphicTexture.needsUpdate = true;
+  };
   group.userData.wheels = wheels;
   return group;
 }
@@ -409,7 +575,7 @@ function applyBoardStyle() {
   const style = colors.decks[selectedDeck];
   for (const board of [lobbyBoard, rideBoard]) {
     board.userData.deckMaterial.color.set(style.color);
-    board.userData.graphicAccentMaterial.color.set(style.accent);
+    board.userData.updateGraphic(style);
     for (let i = 0; i < board.children.length; i++) {
       const child = board.children[i];
       if (child.geometry?.type === "CylinderGeometry" && child.geometry.parameters.radiusTop > 0.1) {
