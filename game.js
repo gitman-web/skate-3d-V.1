@@ -32,7 +32,8 @@ let velocity = new THREE.Vector3();
 let verticalSpeed = 0;
 let grounded = true;
 let jumpCount = 0;
-let grindTime = 0;
+let activeGrind = null;
+let grindDistance = 0;
 const keys = new Set();
 const clock = new THREE.Clock();
 const obstacles = [];
@@ -64,7 +65,43 @@ sunlight.shadow.camera.top = 28;
 sunlight.shadow.camera.bottom = -28;
 scene.add(sunlight);
 
+function makeAsphaltTexture() {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 512;
+  const context = canvas.getContext("2d");
+  let state = 837421;
+  const random = () => {
+    state = (state * 1664525 + 1013904223) >>> 0;
+    return state / 4294967296;
+  };
+
+  context.fillStyle = "#777a74";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  for (let i = 0; i < 110; i++) {
+    const shade = random() > 0.5 ? "38,40,37" : "220,215,199";
+    context.fillStyle = `rgba(${shade},${0.018 + random() * 0.035})`;
+    context.beginPath();
+    context.ellipse(random() * 512, random() * 512, 8 + random() * 28, 4 + random() * 17, random() * Math.PI, 0, Math.PI * 2);
+    context.fill();
+  }
+  for (let i = 0; i < 15000; i++) {
+    const shade = Math.floor(88 + random() * 112);
+    const alpha = 0.08 + random() * 0.24;
+    context.fillStyle = `rgba(${shade},${shade},${shade - 3},${alpha})`;
+    const size = 0.35 + random() * 1.5;
+    context.fillRect(random() * 512, random() * 512, size, size);
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(18, 18);
+  texture.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  return texture;
+}
+
 const materials = {
+  asphalt: new THREE.MeshStandardMaterial({ map: makeAsphaltTexture(), roughness: 0.98 }),
   concrete: new THREE.MeshStandardMaterial({ color: "#c5c6bb", roughness: 0.92 }),
   darkConcrete: new THREE.MeshStandardMaterial({ color: "#777d77", roughness: 0.9 }),
   paint: new THREE.MeshStandardMaterial({ color: "#e7d9bb", roughness: 0.9 }),
@@ -73,7 +110,13 @@ const materials = {
   darkSteel: new THREE.MeshStandardMaterial({ color: "#3c4544", metalness: 0.66, roughness: 0.38 }),
   brick: new THREE.MeshStandardMaterial({ color: "#ad7960", roughness: 0.94 }),
   green: new THREE.MeshStandardMaterial({ color: "#516953", roughness: 1 }),
+  bark: new THREE.MeshStandardMaterial({ color: "#554437", roughness: 1 }),
+  leafDeep: new THREE.MeshStandardMaterial({ color: "#435d48", roughness: 1 }),
+  leafGreen: new THREE.MeshStandardMaterial({ color: "#5e7650", roughness: 1 }),
+  leafLight: new THREE.MeshStandardMaterial({ color: "#798458", roughness: 1 }),
 };
+const treeLeafShape = new THREE.IcosahedronGeometry(1, 1);
+const treeFoliage = [materials.leafDeep, materials.leafGreen, materials.leafLight];
 
 function box(parent, size, position, material, options = {}) {
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(...size), material);
@@ -92,6 +135,79 @@ function cylinder(parent, radiusTop, radiusBottom, height, position, material, r
   mesh.receiveShadow = true;
   parent.add(mesh);
   return mesh;
+}
+
+function addGroundMark(points, material, radius, segments = 28) {
+  const curve = new THREE.CatmullRomCurve3(points.map(([x, z]) => new THREE.Vector3(x, -0.018, z)));
+  const mark = new THREE.Mesh(new THREE.TubeGeometry(curve, segments, radius, 4, false), material);
+  mark.receiveShadow = false;
+  mark.castShadow = false;
+  scene.add(mark);
+}
+
+function addStreetWear() {
+  const crackMaterial = new THREE.MeshStandardMaterial({ color: "#464944", roughness: 1 });
+  const skidMaterial = new THREE.MeshStandardMaterial({ color: "#454742", roughness: 1, transparent: true, opacity: 0.34, depthWrite: false });
+  const cracks = [
+    [[-21, 17], [-20.7, 16.4], [-21.2, 15.7], [-20.8, 14.8], [-21.5, 14.1], [-21.2, 13.2]],
+    [[-20.8, 15.7], [-20.1, 15.5], [-19.6, 14.9]],
+    [[-3.7, 19], [-3.3, 18.1], [-3.8, 17.4], [-3.4, 16.5], [-4.1, 15.8]],
+    [[-3.5, 17.7], [-2.7, 17.4], [-2.2, 16.8]],
+    [[18, 14], [17.6, 13.1], [18.2, 12.2], [17.8, 11.3], [18.5, 10.5]],
+    [[18, 12.3], [17.1, 12], [16.5, 11.2]],
+    [[-24, -4], [-23.3, -4.7], [-23.8, -5.5], [-23, -6.2], [-23.4, -7.1]],
+    [[9, 20], [9.5, 19.2], [9.1, 18.5], [9.8, 17.7], [9.4, 16.8]],
+    [[26, -11], [25.4, -11.8], [26, -12.6], [25.5, -13.4]],
+    [[-13, 24], [-12.4, 23.2], [-12.8, 22.4], [-12, 21.7]],
+  ];
+  for (const crack of cracks) addGroundMark(crack, crackMaterial, 0.012, 24);
+
+  const skidMarks = [
+    [[-9, 7], [-7.8, 6.7], [-6.4, 6.8], [-5.2, 7.3]],
+    [[5, 17], [6.4, 16.8], [7.6, 16.1], [8.8, 15.9]],
+    [[13, -17], [14.2, -16.8], [15.2, -16.2], [16.5, -16.1]],
+    [[-19, 9], [-18, 9.4], [-16.7, 9.3], [-15.5, 8.8]],
+  ];
+  for (const skid of skidMarks) addGroundMark(skid, skidMaterial, 0.024, 36);
+}
+
+function addTree(x, z, scale, seed, castShadow = true) {
+  let state = seed >>> 0;
+  const random = () => {
+    state = (state * 1664525 + 1013904223) >>> 0;
+    return state / 4294967296;
+  };
+  const tree = new THREE.Group();
+  tree.position.set(x, 0, z);
+  const trunk = cylinder(tree, 0.11 * scale, 0.22 * scale, 3.8 * scale, [0, 1.9 * scale, 0], materials.bark, [0, 0, 0], 9);
+  trunk.castShadow = castShadow;
+  for (const direction of [-1, 1]) {
+    const branch = cylinder(
+      tree, 0.035 * scale, 0.075 * scale, 1.8 * scale,
+      [direction * 0.44 * scale, 2.5 * scale, 0],
+      materials.bark, [0, 0, direction * -0.58], 7,
+    );
+    branch.castShadow = castShadow;
+  }
+
+  for (let i = 0; i < 13; i++) {
+    const leaf = new THREE.Mesh(treeLeafShape, treeFoliage[Math.floor(random() * treeFoliage.length)]);
+    leaf.position.set(
+      (random() - 0.5) * 2.4 * scale,
+      (3.15 + random() * 2.3) * scale,
+      (random() - 0.5) * 2.2 * scale,
+    );
+    leaf.scale.set(
+      (0.72 + random() * 0.62) * scale,
+      (0.78 + random() * 0.68) * scale,
+      (0.72 + random() * 0.62) * scale,
+    );
+    leaf.rotation.set(random() * 0.4, random() * Math.PI, random() * 0.35);
+    leaf.castShadow = castShadow;
+    leaf.receiveShadow = true;
+    tree.add(leaf);
+  }
+  scene.add(tree);
 }
 
 function makeBoard() {
@@ -173,12 +289,8 @@ rideBoard.rotation.set(0, 0, 0);
 player.add(rideBoard);
 
 function buildPark() {
-  box(scene, [140, 0.7, 140], [0, -0.38, 0], materials.concrete, { castShadow: false });
-  const lineMaterial = new THREE.MeshStandardMaterial({ color: "#a6aa9f", roughness: 1 });
-  for (let i = -48; i <= 48; i += 4) {
-    box(scene, [0.018, 0.008, 96], [i, 0.004, 0], lineMaterial, { castShadow: false, receiveShadow: false });
-    box(scene, [96, 0.008, 0.018], [0, 0.004, i], lineMaterial, { castShadow: false, receiveShadow: false });
-  }
+  box(scene, [140, 0.7, 140], [0, -0.38, 0], materials.asphalt, { castShadow: false });
+  addStreetWear();
 
   // Park boundary, worn brick walls, and scattered lights.
   box(scene, [90, 4, 0.8], [0, 1.6, -33], materials.brick);
@@ -200,6 +312,16 @@ function buildPark() {
     const buildingMat = i % 2 ? materials.brick : materials.darkConcrete;
     box(scene, [7.6, height, 5], [x, height / 2 - 0.5, -42], buildingMat);
     box(scene, [7.6, 0.25, 5.1], [x, height - 0.38, -42], materials.darkSteel);
+  }
+  for (let i = 0; i < 9; i++) {
+    const x = -41 + i * 10.25;
+    addTree(x, -36 + (i % 2) * 1.8, 1.05 + (i % 3) * 0.16, 300 + i, false);
+    if (i % 2 === 0) addTree(x + 2.8, 37, 1.08 + (i % 3) * 0.15, 340 + i, false);
+  }
+  for (let i = 0; i < 4; i++) {
+    const z = -23 + i * 15;
+    addTree(-49, z, 1.1 + (i % 2) * 0.18, 380 + i, false);
+    addTree(49, z + 4, 1.12 + (i % 2) * 0.16, 390 + i, false);
   }
 
   addBankRamp(-8.2, -3.2, 3.7, 3.6, 1.5);
@@ -227,11 +349,7 @@ function buildPark() {
   }
   for (const [x, z] of [[-25, -9], [25, 19], [-31, 18], [31, -15]]) {
     box(scene, [2.1, 0.7, 2.1], [x, 0.35, z], materials.green);
-    cylinder(scene, 0.1, 0.16, 2.2, [x, 1.75, z], materials.brick, [0, 0, 0], 8);
-    const leaves = new THREE.Mesh(new THREE.IcosahedronGeometry(1.4, 1), materials.green);
-    leaves.position.set(x, 3.2, z);
-    leaves.castShadow = true;
-    scene.add(leaves);
+    addTree(x, z, 0.82, Math.round(x * 13 + z * 7));
   }
 }
 
@@ -394,6 +512,11 @@ $("#start-button").addEventListener("click", () => {
   $("#game-hud").classList.remove("hidden");
   $("#game-toast").classList.remove("hidden");
   player.position.set(0, 1.65, 10);
+  velocity.set(0, 0, 0);
+  verticalSpeed = 0;
+  grounded = true;
+  jumpCount = 0;
+  activeGrind = null;
   camera.rotation.set(0, 0, 0);
   renderer.domElement.requestPointerLock();
 });
@@ -406,6 +529,11 @@ $("#lobby-button").addEventListener("click", () => {
   $("#game-hud").classList.add("hidden");
   $("#lobby").classList.remove("hidden");
   player.position.set(0, 1.65, 10);
+  velocity.set(0, 0, 0);
+  verticalSpeed = 0;
+  grounded = true;
+  jumpCount = 0;
+  activeGrind = null;
   camera.rotation.set(0, 0, 0);
 });
 
@@ -451,8 +579,9 @@ document.addEventListener("keydown", (event) => {
   if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.code)) event.preventDefault();
   keys.add(event.code);
   if (event.code === "Escape" && gameStarted && !paused) showPause();
-  if (event.code === "Space" && !event.repeat && gameStarted && !paused && grounded) {
-    verticalSpeed = 6.2 + Math.min(velocity.length() * 0.13, 1.5);
+  if (event.code === "Space" && !event.repeat && gameStarted && !paused && (grounded || activeGrind)) {
+    if (activeGrind) finishGrind();
+    verticalSpeed = 7 + Math.min(velocity.length() * 0.09, 1.4);
     grounded = false;
     jumpCount++;
     $("#game-toast").textContent = "OLLIE!";
@@ -461,20 +590,9 @@ document.addEventListener("keydown", (event) => {
       if (pointerLocked) $("#game-toast").classList.add("hidden");
     }, 850);
   }
-  if (event.code === "KeyE" && gameStarted && !paused) {
-    const rail = obstacles.find((item) => {
-      const local = new THREE.Vector3(player.position.x - item.x, 0, player.position.z - item.z);
-      local.applyAxisAngle(new THREE.Vector3(0, 1, 0), -item.rotation);
-      return Math.abs(local.x) < item.length / 2 + 0.8 && Math.abs(local.z) < 0.75 && player.position.y < item.height + 1.7 && player.position.y > item.height - 0.5;
-    });
-    if (rail && velocity.length() > 1) {
-      grindTime = 1.6;
-      score += Math.round(250 + velocity.length() * 20);
-      $("#trick-score").textContent = score.toLocaleString();
-      $("#game-toast").textContent = "CLEAN GRIND  +250";
-      $("#game-toast").classList.remove("hidden");
-      window.setTimeout(() => { if (pointerLocked) $("#game-toast").classList.add("hidden"); }, 1000);
-    }
+  if (event.code === "KeyE" && !event.repeat && gameStarted && !paused) {
+    if (activeGrind) finishGrind();
+    else startGrind();
   }
 });
 document.addEventListener("keyup", (event) => keys.delete(event.code));
@@ -512,27 +630,141 @@ function terrainHeight(x, z) {
   return height;
 }
 
+function terrainGradient(x, z) {
+  const sample = 0.2;
+  return new THREE.Vector2(
+    (terrainHeight(x + sample, z) - terrainHeight(x - sample, z)) / (sample * 2),
+    (terrainHeight(x, z + sample) - terrainHeight(x, z - sample)) / (sample * 2),
+  );
+}
+
+function startGrind() {
+  if (velocity.length() < 1.5) return;
+  for (const rail of obstacles) {
+    const local = new THREE.Vector3(player.position.x - rail.x, 0, player.position.z - rail.z)
+      .applyAxisAngle(new THREE.Vector3(0, 1, 0), -rail.rotation);
+    const boardHeight = player.position.y - 1.35;
+    if (
+      Math.abs(local.x) > rail.length / 2 + 0.35
+      || Math.abs(local.z) > 0.9
+      || Math.abs(boardHeight - (rail.y + rail.height)) > 1.05
+    ) continue;
+
+    const tangent = new THREE.Vector3(Math.cos(rail.rotation), 0, -Math.sin(rail.rotation));
+    const projectedSpeed = velocity.dot(tangent);
+    const facing = new THREE.Vector3(0, 0, -1).applyAxisAngle(
+      new THREE.Vector3(0, 1, 0),
+      player.rotation.y,
+    );
+    const direction = Math.abs(projectedSpeed) > 0.25
+      ? Math.sign(projectedSpeed)
+      : Math.sign(facing.dot(tangent)) || 1;
+    const localPosition = new THREE.Vector3(
+      THREE.MathUtils.clamp(local.x, -rail.length / 2 + 0.12, rail.length / 2 - 0.12),
+      0,
+      0,
+    ).applyAxisAngle(new THREE.Vector3(0, 1, 0), rail.rotation);
+
+    activeGrind = { rail, direction, speed: Math.max(Math.abs(projectedSpeed), 2.5) };
+    grindDistance = 0;
+    grounded = false;
+    verticalSpeed = 0;
+    player.position.x = rail.x + localPosition.x;
+    player.position.z = rail.z + localPosition.z;
+    player.position.y = rail.y + rail.height + 1.605;
+    velocity.copy(tangent).multiplyScalar(direction * activeGrind.speed);
+    rideBoard.rotation.y = rail.rotation + Math.PI / 2 - player.rotation.y;
+    $("#game-toast").textContent = "GRINDING  ·  SPACE TO OLLIE";
+    $("#game-toast").classList.remove("hidden");
+    return;
+  }
+}
+
+function finishGrind() {
+  if (!activeGrind) return;
+  const points = Math.round(100 + grindDistance * 55);
+  if (grindDistance > 0.2) {
+    score += points;
+    $("#trick-score").textContent = score.toLocaleString();
+    $("#game-toast").textContent = `CLEAN GRIND  +${points}`;
+    $("#game-toast").classList.remove("hidden");
+    window.setTimeout(() => {
+      if (pointerLocked) $("#game-toast").classList.add("hidden");
+    }, 1000);
+  }
+  activeGrind = null;
+  rideBoard.rotation.y = 0;
+}
+
 function updatePlayer(delta) {
   if (!gameStarted || paused) return;
-  const forward = Number(keys.has("KeyW") || keys.has("ArrowUp")) - Number(keys.has("KeyS") || keys.has("ArrowDown"));
-  const strafe = Number(keys.has("KeyD") || keys.has("ArrowRight")) - Number(keys.has("KeyA") || keys.has("ArrowLeft"));
-  const direction = new THREE.Vector3(strafe, 0, -forward);
-  if (direction.lengthSq()) direction.normalize().applyAxisAngle(new THREE.Vector3(0, 1, 0), player.rotation.y);
-  const acceleration = keys.has("ShiftLeft") ? 16 : 9;
-  velocity.x += direction.x * acceleration * delta;
-  velocity.z += direction.z * acceleration * delta;
-  const friction = direction.lengthSq() ? 0.994 : 0.975;
-  velocity.multiplyScalar(Math.pow(friction, delta * 60));
-  const maxSpeed = keys.has("ShiftLeft") ? 11 : 7.2;
-  if (velocity.length() > maxSpeed) velocity.setLength(maxSpeed);
-  player.position.x += velocity.x * delta;
-  player.position.z += velocity.z * delta;
+  const previousX = player.position.x;
+  const previousZ = player.position.z;
+  const previousTerrain = terrainHeight(previousX, previousZ);
+  const forwardInput = Number(keys.has("KeyW") || keys.has("ArrowUp"))
+    - Number(keys.has("KeyS") || keys.has("ArrowDown"));
+  const steer = Number(keys.has("KeyD") || keys.has("ArrowRight"))
+    - Number(keys.has("KeyA") || keys.has("ArrowLeft"));
+  const pushing = keys.has("ShiftLeft") || keys.has("ShiftRight");
+
+  if (activeGrind) {
+    const { rail, direction, speed } = activeGrind;
+    const local = new THREE.Vector3(player.position.x - rail.x, 0, player.position.z - rail.z)
+      .applyAxisAngle(new THREE.Vector3(0, 1, 0), -rail.rotation);
+    const nextX = local.x + direction * speed * delta;
+    const end = rail.length / 2 - 0.12;
+    const reachedEnd = nextX >= end || nextX <= -end;
+    local.set(THREE.MathUtils.clamp(nextX, -end, end), 0, 0)
+      .applyAxisAngle(new THREE.Vector3(0, 1, 0), rail.rotation);
+    player.position.x = rail.x + local.x;
+    player.position.z = rail.z + local.z;
+    player.position.y = rail.y + rail.height + 1.605;
+    grindDistance += speed * delta;
+    if (reachedEnd) {
+      finishGrind();
+      verticalSpeed = 1.5;
+    }
+  } else {
+    if (steer) {
+      const speedFactor = Math.min(1, velocity.length() / 2.5);
+      const turnRate = grounded ? speedFactor * (1.05 + Math.min(velocity.length(), 8) * 0.075) : 0.28;
+      player.rotation.y -= steer * turnRate * delta;
+    }
+    const forward = new THREE.Vector3(0, 0, -1).applyAxisAngle(
+      new THREE.Vector3(0, 1, 0),
+      player.rotation.y,
+    );
+    if (forwardInput) {
+      const alongSpeed = velocity.dot(forward);
+      const acceleration = pushing ? 10 : 7;
+      const longitudinalAcceleration = forwardInput > 0
+        ? acceleration
+        : alongSpeed > 0.25 ? -Math.min(14, alongSpeed * 5) : -4.5;
+      velocity.addScaledVector(forward, longitudinalAcceleration * delta);
+    }
+    if (grounded) {
+      const gradient = terrainGradient(player.position.x, player.position.z);
+      velocity.x -= gradient.x * 9.81 * delta;
+      velocity.z -= gradient.y * 9.81 * delta;
+    } else if (forwardInput) {
+      velocity.addScaledVector(forward, forwardInput * 1.2 * delta);
+    }
+
+    const lateral = velocity.clone().addScaledVector(forward, -velocity.dot(forward));
+    velocity.addScaledVector(lateral, Math.pow(0.985, delta * 60) - 1);
+    const rollingResistance = forwardInput ? 0.9994 : 0.9975;
+    velocity.multiplyScalar(Math.pow(rollingResistance, delta * 60));
+    const maxSpeed = pushing ? 11.5 : 8.5;
+    if (velocity.length() > maxSpeed) velocity.setLength(maxSpeed);
+    player.position.x += velocity.x * delta;
+    player.position.z += velocity.z * delta;
+  }
   player.position.x = THREE.MathUtils.clamp(player.position.x, -41, 41);
   player.position.z = THREE.MathUtils.clamp(player.position.z, -30, 30);
 
   const floor = terrainHeight(player.position.x, player.position.z) + 1.65;
   if (!grounded) {
-    verticalSpeed -= 17 * delta;
+    if (!activeGrind) verticalSpeed -= 19.5 * delta;
     player.position.y += verticalSpeed * delta;
     if (player.position.y <= floor) {
       player.position.y = floor;
@@ -545,14 +777,35 @@ function updatePlayer(delta) {
       }
     }
   } else {
-    player.position.y += (floor - player.position.y) * Math.min(1, delta * 14);
+    const currentTerrain = floor - 1.65;
+    const rampLipDrop = previousTerrain - currentTerrain;
+    if (rampLipDrop > 0.08 && velocity.length() > 2) {
+      const approachGradient = terrainGradient(previousX, previousZ);
+      const movingUphill = approachGradient.x * velocity.x + approachGradient.y * velocity.z > 0.1;
+      if (movingUphill) {
+        player.position.y = previousTerrain + 1.65;
+        verticalSpeed = Math.min(6.5, velocity.length() * 0.55);
+        grounded = false;
+        jumpCount = Math.max(1, jumpCount);
+      } else {
+        player.position.y = floor;
+      }
+    } else {
+      player.position.y = floor;
+    }
   }
-  if (grindTime > 0) grindTime -= delta;
   const speed = Math.round(velocity.length() * 3.6);
   $("#speed-value").textContent = String(speed).padStart(2, "0");
   $("#speed-bar").style.width = `${Math.min(100, speed / 36)}%`;
-  rideBoard.rotation.z = THREE.MathUtils.damp(rideBoard.rotation.z, -strafe * 0.13, 6, delta);
-  rideBoard.rotation.x = THREE.MathUtils.damp(rideBoard.rotation.x, grounded ? 0 : -verticalSpeed * 0.025, 5, delta);
+  rideBoard.rotation.z = THREE.MathUtils.damp(rideBoard.rotation.z, -steer * 0.12, 6, delta);
+  const boardForward = new THREE.Vector3(0, 0, -1).applyAxisAngle(
+    new THREE.Vector3(0, 1, 0),
+    player.rotation.y,
+  );
+  const gradient = terrainGradient(player.position.x, player.position.z);
+  const slope = gradient.x * boardForward.x + gradient.y * boardForward.z;
+  const boardPitch = grounded ? Math.atan(slope) : -verticalSpeed * 0.025;
+  rideBoard.rotation.x = THREE.MathUtils.damp(rideBoard.rotation.x, boardPitch, 5, delta);
 }
 
 let menuTime = 0;
