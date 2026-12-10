@@ -315,13 +315,73 @@ function makeBoard() {
   deck.receiveShadow = true;
   group.add(deck);
 
-  const topGraphicMaterial = new THREE.MeshStandardMaterial({ color: "#222724", roughness: 0.8 });
-  const graphic = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.012, 0.56), topGraphicMaterial);
-  graphic.position.set(0, 0.086, 0);
-  group.add(graphic);
-  const centerStripe = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.014, 0.025), new THREE.MeshStandardMaterial({ color: colors.decks[selectedDeck].accent }));
-  centerStripe.position.set(0, 0.088, -0.56);
-  group.add(centerStripe);
+  const graphicAccentMaterial = new THREE.MeshStandardMaterial({ color: colors.decks[selectedDeck].accent, roughness: 0.68 });
+  const graphicDarkMaterial = new THREE.MeshStandardMaterial({ color: "#222724", roughness: 0.82 });
+  const addGraphicShape = (shape, material, y) => {
+    const mesh = new THREE.Mesh(new THREE.ShapeGeometry(shape), material);
+    mesh.geometry.rotateX(-Math.PI / 2);
+    mesh.position.y = y;
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+    group.add(mesh);
+    return mesh;
+  };
+  const roundedPanel = (width, length, radius) => {
+    const shape = new THREE.Shape();
+    const x = width / 2;
+    const z = length / 2;
+    shape.moveTo(-x + radius, -z);
+    shape.lineTo(x - radius, -z);
+    shape.quadraticCurveTo(x, -z, x, -z + radius);
+    shape.lineTo(x, z - radius);
+    shape.quadraticCurveTo(x, z, x - radius, z);
+    shape.lineTo(-x + radius, z);
+    shape.quadraticCurveTo(-x, z, -x, z - radius);
+    shape.lineTo(-x, -z + radius);
+    shape.quadraticCurveTo(-x, -z, -x + radius, -z);
+    return shape;
+  };
+  const addPolygon = (points, material, y) => {
+    const shape = new THREE.Shape();
+    shape.moveTo(points[0][0], points[0][1]);
+    for (let i = 1; i < points.length; i++) shape.lineTo(points[i][0], points[i][1]);
+    shape.closePath();
+    return addGraphicShape(shape, material, y);
+  };
+  const addCircle = (radius, material, y) => {
+    const mesh = new THREE.Mesh(new THREE.CircleGeometry(radius, 32), material);
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.y = y;
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+    group.add(mesh);
+    return mesh;
+  };
+
+  addGraphicShape(roundedPanel(0.52, 1.68, 0.2), graphicDarkMaterial, 0.086);
+  addGraphicShape(roundedPanel(0.49, 1.64, 0.19), graphicAccentMaterial, 0.088);
+  addGraphicShape(roundedPanel(0.455, 1.605, 0.17), graphicDarkMaterial, 0.09);
+  for (const x of [-0.185, 0.185]) {
+    const pinstripe = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.006, 1.3), graphicAccentMaterial);
+    pinstripe.position.set(x, 0.093, 0);
+    group.add(pinstripe);
+  }
+  addPolygon([
+    [0, 0.57], [0.16, 0.36], [0.09, 0.1], [0.16, -0.16],
+    [0, -0.57], [-0.16, -0.16], [-0.09, 0.1], [-0.16, 0.36],
+  ], graphicAccentMaterial, 0.095);
+  addCircle(0.155, graphicDarkMaterial, 0.098);
+  addCircle(0.125, graphicAccentMaterial, 0.101);
+  addPolygon([
+    [0, 0.105], [0.035, 0.035], [0.105, 0], [0.035, -0.035],
+    [0, -0.105], [-0.035, -0.035], [-0.105, 0], [-0.035, 0.035],
+  ], graphicDarkMaterial, 0.104);
+  for (const z of [-0.59, 0.59]) {
+    addPolygon([
+      [-0.12, z - 0.045], [0, z + 0.045], [0.12, z - 0.045],
+      [0.085, z - 0.045], [0, z - 0.005], [-0.085, z - 0.045],
+    ], graphicAccentMaterial, 0.095);
+  }
 
   const truckMaterial = materials.darkSteel;
   for (const z of [-0.59, 0.59]) {
@@ -340,6 +400,7 @@ function makeBoard() {
     }
   }
   group.userData.deckMaterial = deckMaterial;
+  group.userData.graphicAccentMaterial = graphicAccentMaterial;
   group.userData.wheels = wheels;
   return group;
 }
@@ -348,7 +409,7 @@ function applyBoardStyle() {
   const style = colors.decks[selectedDeck];
   for (const board of [lobbyBoard, rideBoard]) {
     board.userData.deckMaterial.color.set(style.color);
-    board.children[2].material.color.set(style.accent);
+    board.userData.graphicAccentMaterial.color.set(style.accent);
     for (let i = 0; i < board.children.length; i++) {
       const child = board.children[i];
       if (child.geometry?.type === "CylinderGeometry" && child.geometry.parameters.radiusTop > 0.1) {
