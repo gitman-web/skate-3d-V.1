@@ -1,8 +1,10 @@
 # Concrete Dreams
 
-A first-person skatepark game. Open `index.html` in a modern browser to play; the game loads Three.js from jsDelivr, so an internet connection is required.
+A first-person skatepark game that runs offline. Three.js is bundled locally and fonts use your system defaults, so no internet connection is required.
 
-Play online: https://gitman-web.github.io/skate-3d-V.1/
+## Play offline
+
+Download and extract the repository, then open `index.html` in a modern browser.
 
 ## Play
 

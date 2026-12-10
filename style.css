@@ -5,8 +5,8 @@
   --muted: #76766d;
   --orange: #f05a35;
   --line: rgba(23, 26, 24, .2);
-  --mono: "DM Mono", monospace;
-  --sans: "Space Grotesk", sans-serif;
+  --mono: "DM Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --sans: "Space Grotesk", system-ui, sans-serif;
 }
 
 * { box-sizing: border-box; }

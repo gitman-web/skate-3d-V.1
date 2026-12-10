@@ -1,4 +1,5 @@
-import * as THREE from "three";
+const THREE = window.THREE;
+if (!THREE) throw new Error("Could not load the local Three.js library.");
 
 const $ = (selector) => document.querySelector(selector);
 const world = $("#world");
