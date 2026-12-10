@@ -2,6 +2,10 @@
 
 A first-person skatepark game that runs offline. Three.js is bundled locally and fonts use your system defaults, so no internet connection is required.
 
+## Play in a browser
+
+Open the [browser preview](https://htmlpreview.github.io/?https://github.com/gitman-web/skate-3d-V.1/blob/main/index.html). This preview needs an internet connection to load the game files.
+
 ## Play offline
 
 Download and extract the repository, then open `index.html` in a modern browser.

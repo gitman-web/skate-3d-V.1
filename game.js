@@ -576,6 +576,11 @@ window.addEventListener("resize", () => {
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 });
 
-window.addEventListener("load", () => {
+const hideLoading = () => {
   $("#loading").classList.add("hidden");
-});
+};
+if (document.readyState === "complete") {
+  hideLoading();
+} else {
+  window.addEventListener("load", hideLoading, { once: true });
+}
