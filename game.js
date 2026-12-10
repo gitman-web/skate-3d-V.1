@@ -45,6 +45,23 @@ let pendingTrickScore = 0;
 const keys = new Set();
 const clock = new THREE.Clock();
 const obstacles = [];
+const bankRampLayouts = [
+  { x: -8.2, z: -3.2, width: 3.7, run: 3.6, height: 1.5, rotation: Math.PI },
+  { x: 7.5, z: -10.5, width: 3.2, run: 4.4, height: 1.25, rotation: Math.PI },
+];
+const quarterPipeLayouts = [
+  { x: -13.5, z: -12.5, width: 4.2, height: 2.3, rotation: Math.PI / 2 },
+  { x: 12.5, z: 5.2, width: 4.4, height: 2.4, rotation: -Math.PI / 2 },
+];
+const halfPipeLayout = {
+  x: 0,
+  z: 23,
+  length: 16,
+  flatHalfWidth: 2.2,
+  radius: 2.4,
+  platformWidth: 1.2,
+  rotation: 0,
+};
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color("#a8bbb5");
@@ -234,6 +251,7 @@ function addParkLayout() {
   addZoneLabel("TRANSITION", -16, 8, 7.6);
   addZoneLabel("STREET", 0, 8, 4.8);
   addZoneLabel("TRANSITION", 16, 10, 7.6);
+  addZoneLabel("HALF PIPE", 0, 14.2, 5.2);
 }
 
 function addTree(x, z, scale, seed, castShadow = true) {
@@ -392,10 +410,13 @@ function buildPark() {
     addTree(49, z + 4, 1.12 + (i % 2) * 0.16, 390 + i, false);
   }
 
-  addBankRamp(-8.2, -3.2, 3.7, 3.6, 1.5);
-  addBankRamp(7.5, -10.5, 3.2, 4.4, 1.25);
-  addQuarterPipe(-13.5, -12.5, 4.2, 2.3, Math.PI / 2);
-  addQuarterPipe(12.5, 5.2, 4.4, 2.4, -Math.PI / 2);
+  for (const ramp of bankRampLayouts) {
+    addBankRamp(ramp.x, ramp.z, ramp.width, ramp.run, ramp.height, ramp.rotation);
+  }
+  for (const ramp of quarterPipeLayouts) {
+    addQuarterPipe(ramp.x, ramp.z, ramp.width, ramp.height, ramp.rotation);
+  }
+  addHalfPipe(halfPipeLayout);
 
   // Low manual pad and a pair of launch platforms.
   box(scene, [4.2, 0.52, 2.5], [0, 0.26, -3.5], materials.darkConcrete);
@@ -421,11 +442,11 @@ function buildPark() {
   }
 }
 
-function addBankRamp(x, z, width, run, height) {
+function addBankRamp(x, z, width, run, height, rotation = Math.PI) {
   const ramp = new THREE.Group();
   const vertices = [];
   const indices = [];
-  const steps = 20;
+  const steps = 36;
   for (let i = 0; i <= steps; i++) {
     const t = i / steps;
     const y = height * t * t;
@@ -464,7 +485,7 @@ function addBankRamp(x, z, width, run, height) {
   const coping = cylinder(ramp, 0.055, 0.055, width, [run / 2, height + 0.03, 0], materials.steel, [Math.PI / 2, 0, 0], 12);
   coping.castShadow = true;
   ramp.position.set(x, 0, z);
-  ramp.rotation.y = Math.PI;
+  ramp.rotation.y = rotation;
   scene.add(ramp);
 }
 
@@ -472,7 +493,7 @@ function addQuarterPipe(x, z, width, height, rotation = 0) {
   const ramp = new THREE.Group();
   const vertices = [];
   const indices = [];
-  const steps = 18;
+  const steps = 36;
   for (let i = 0; i <= steps; i++) {
     const t = i / steps;
     const angle = t * Math.PI / 2;
@@ -510,6 +531,112 @@ function addQuarterPipe(x, z, width, height, rotation = 0) {
   cylinder(ramp, 0.055, 0.055, width, [height, height + 0.04, 0], materials.steel, [Math.PI / 2, 0, 0], 12);
   ramp.position.set(x, 0, z);
   ramp.rotation.y = rotation;
+  scene.add(ramp);
+}
+
+function halfPipeSurfaceHeight(localX, layout) {
+  const distanceFromFlat = Math.abs(localX) - layout.flatHalfWidth;
+  if (distanceFromFlat <= 0) return 0;
+  if (distanceFromFlat <= layout.radius) {
+    return layout.radius - Math.sqrt(Math.max(0, layout.radius ** 2 - distanceFromFlat ** 2));
+  }
+  if (distanceFromFlat <= layout.radius + layout.platformWidth) return layout.radius;
+  return null;
+}
+
+function reachedHalfPipeLip(previousX, previousZ, currentX, currentZ, layout) {
+  const toLocal = (x, z) => {
+    const dx = x - layout.x;
+    const dz = z - layout.z;
+    return {
+      x: dx * Math.cos(layout.rotation) - dz * Math.sin(layout.rotation),
+      z: dx * Math.sin(layout.rotation) + dz * Math.cos(layout.rotation),
+    };
+  };
+  const previous = toLocal(previousX, previousZ);
+  const current = toLocal(currentX, currentZ);
+  if (Math.abs(previous.z) > layout.length / 2 || Math.abs(current.z) > layout.length / 2) return false;
+  const previousDistance = Math.abs(previous.x);
+  const currentDistance = Math.abs(current.x);
+  const lipDistance = layout.flatHalfWidth + layout.radius;
+  return previousDistance < lipDistance
+    && currentDistance >= lipDistance - 0.16
+    && currentDistance > previousDistance;
+}
+
+function addHalfPipe(layout) {
+  const ramp = new THREE.Group();
+  const steps = 48;
+  const profile = [];
+  for (let i = steps; i >= 0; i--) {
+    const angle = (i / steps) * Math.PI / 2;
+    profile.push([
+      -(layout.flatHalfWidth + layout.radius * Math.sin(angle)),
+      layout.radius * (1 - Math.cos(angle)),
+    ]);
+  }
+  for (let i = 0; i <= steps; i++) {
+    const angle = (i / steps) * Math.PI / 2;
+    profile.push([
+      layout.flatHalfWidth + layout.radius * Math.sin(angle),
+      layout.radius * (1 - Math.cos(angle)),
+    ]);
+  }
+
+  const vertices = [];
+  const indices = [];
+  for (let i = 0; i < profile.length; i++) {
+    const [x, y] = profile[i];
+    vertices.push(x, y, -layout.length / 2, x, y, layout.length / 2);
+    if (i < profile.length - 1) {
+      const a = i * 2;
+      indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(vertices, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  const surface = new THREE.Mesh(geometry, materials.darkConcrete);
+  surface.castShadow = true;
+  surface.receiveShadow = true;
+  ramp.add(surface);
+
+  const outerEdge = layout.flatHalfWidth + layout.radius;
+  for (const side of [-1, 1]) {
+    box(
+      ramp,
+      [layout.platformWidth + 0.04, 0.18, layout.length],
+      [side * (outerEdge + layout.platformWidth / 2 - 0.02), layout.radius - 0.09, 0],
+      materials.concrete,
+    );
+    box(
+      ramp,
+      [0.12, layout.radius, layout.length],
+      [side * (outerEdge + layout.platformWidth), layout.radius / 2, 0],
+      materials.darkSteel,
+    );
+    box(
+      ramp,
+      [0.055, 0.018, layout.length],
+      [side * (outerEdge + 0.22), layout.radius + 0.01, 0],
+      materials.orange,
+      { castShadow: false, receiveShadow: false },
+    );
+    cylinder(
+      ramp,
+      0.06,
+      0.06,
+      layout.length + 0.08,
+      [side * outerEdge, layout.radius + 0.035, 0],
+      materials.steel,
+      [Math.PI / 2, 0, 0],
+      16,
+    );
+  }
+
+  ramp.position.set(layout.x, 0, layout.z);
+  ramp.rotation.y = layout.rotation;
   scene.add(ramp);
 }
 
@@ -681,29 +808,31 @@ window.addEventListener("blur", () => keys.clear());
 
 function terrainHeight(x, z) {
   let height = 0;
-  for (const ramp of [
-    { x: -8.2, z: -3.2, run: 3.7, width: 3.6, height: 1.5, angle: Math.PI },
-    { x: 7.5, z: -10.5, run: 3.2, width: 4.4, height: 1.25, angle: Math.PI },
-  ]) {
-    const localX = (x - ramp.x) * Math.cos(ramp.angle) - (z - ramp.z) * Math.sin(ramp.angle);
-    const localZ = (x - ramp.x) * Math.sin(ramp.angle) + (z - ramp.z) * Math.cos(ramp.angle);
+  for (const ramp of bankRampLayouts) {
+    const localX = (x - ramp.x) * Math.cos(ramp.rotation) - (z - ramp.z) * Math.sin(ramp.rotation);
+    const localZ = (x - ramp.x) * Math.sin(ramp.rotation) + (z - ramp.z) * Math.cos(ramp.rotation);
     if (Math.abs(localZ) <= ramp.width / 2 && localX >= -ramp.run / 2 && localX <= ramp.run / 2) {
       const t = (localX + ramp.run / 2) / ramp.run;
       height = Math.max(height, ramp.height * t * t);
     }
   }
-  for (const ramp of [
-    { x: -13.5, z: -12.5, width: 4.2, height: 2.3, angle: Math.PI / 2 },
-    { x: 12.5, z: 5.2, width: 4.4, height: 2.4, angle: -Math.PI / 2 },
-  ]) {
+  for (const ramp of quarterPipeLayouts) {
     const dx = x - ramp.x;
     const dz = z - ramp.z;
-    const localX = dx * Math.cos(ramp.angle) - dz * Math.sin(ramp.angle);
-    const localZ = dx * Math.sin(ramp.angle) + dz * Math.cos(ramp.angle);
+    const localX = dx * Math.cos(ramp.rotation) - dz * Math.sin(ramp.rotation);
+    const localZ = dx * Math.sin(ramp.rotation) + dz * Math.cos(ramp.rotation);
     if (Math.abs(localZ) <= ramp.width / 2 && localX >= 0 && localX <= ramp.height) {
       const progress = localX / ramp.height;
       height = Math.max(height, ramp.height * (1 - Math.sqrt(1 - progress * progress)));
     }
+  }
+  const halfPipeX = (x - halfPipeLayout.x) * Math.cos(halfPipeLayout.rotation)
+    - (z - halfPipeLayout.z) * Math.sin(halfPipeLayout.rotation);
+  const halfPipeZ = (x - halfPipeLayout.x) * Math.sin(halfPipeLayout.rotation)
+    + (z - halfPipeLayout.z) * Math.cos(halfPipeLayout.rotation);
+  if (Math.abs(halfPipeZ) <= halfPipeLayout.length / 2) {
+    const halfPipeHeight = halfPipeSurfaceHeight(halfPipeX, halfPipeLayout);
+    if (halfPipeHeight !== null) height = Math.max(height, halfPipeHeight);
   }
   for (const pad of [{ x: 0, z: -3.5, w: 4.2, d: 2.5, h: 0.55 }, { x: -15.5, z: 4.5, w: 2.4, d: 1.8, h: 0.32 }, { x: 15.5, z: -3, w: 2.4, d: 1.8, h: 0.3 }]) {
     if (Math.abs(x - pad.x) < pad.w / 2 && Math.abs(z - pad.z) < pad.d / 2) height = Math.max(height, pad.h);
@@ -963,9 +1092,22 @@ function updatePlayer(delta) {
   } else {
     const currentTerrain = floor - 1.65;
     const rampLipDrop = previousTerrain - currentTerrain;
-    if (rampLipDrop > 0.08 && velocity.length() > 2) {
-      const directionX = velocity.x / velocity.length();
-      const directionZ = velocity.z / velocity.length();
+    const horizontalSpeed = velocity.length();
+    const halfPipeTakeoff = horizontalSpeed > 2 && reachedHalfPipeLip(
+      previousX,
+      previousZ,
+      player.position.x,
+      player.position.z,
+      halfPipeLayout,
+    );
+    if (halfPipeTakeoff) {
+      player.position.y = floor;
+      verticalSpeed = Math.min(8, horizontalSpeed * 0.62);
+      grounded = false;
+      jumpCount = Math.max(1, jumpCount);
+    } else if (rampLipDrop > 0.08 && horizontalSpeed > 2) {
+      const directionX = velocity.x / horizontalSpeed;
+      const directionZ = velocity.z / horizontalSpeed;
       const approachDistance = 0.25;
       const heightBehind = terrainHeight(
         previousX - directionX * approachDistance,

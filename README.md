@@ -15,4 +15,5 @@ Download and extract the [offline game ZIP](https://github.com/gitman-web/skate-
 - Choose a deck and wheel color in the lobby; your loadout carries into the park.
 - Click **Drop In**, then click the park to capture the mouse.
 - **W** push, **S** brake/reverse, **A/D** steer, **mouse** look, **Space** ollie, **Q** kickflip, and **E** 360 shuvit in the air or snap onto a nearby rail. Ollie over a rail to catch it; **Shift** pushes faster and **Esc** pauses. Land tricks to score.
+- The new half-pipe sits behind the street area. Build speed across its flat and carve toward either coping to launch.
 - Open **Settings** in the lobby to adjust look sensitivity, field of view, and vertical look.
