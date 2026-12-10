@@ -34,6 +34,8 @@ let grounded = true;
 let jumpCount = 0;
 let activeGrind = null;
 let grindDistance = 0;
+let jumpBufferTime = 0;
+let coyoteTime = 0;
 const keys = new Set();
 const clock = new THREE.Clock();
 const obstacles = [];
@@ -517,6 +519,8 @@ $("#start-button").addEventListener("click", () => {
   grounded = true;
   jumpCount = 0;
   activeGrind = null;
+  jumpBufferTime = 0;
+  coyoteTime = 0;
   camera.rotation.set(0, 0, 0);
   renderer.domElement.requestPointerLock();
 });
@@ -534,6 +538,8 @@ $("#lobby-button").addEventListener("click", () => {
   grounded = true;
   jumpCount = 0;
   activeGrind = null;
+  jumpBufferTime = 0;
+  coyoteTime = 0;
   camera.rotation.set(0, 0, 0);
 });
 
@@ -579,17 +585,7 @@ document.addEventListener("keydown", (event) => {
   if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.code)) event.preventDefault();
   keys.add(event.code);
   if (event.code === "Escape" && gameStarted && !paused) showPause();
-  if (event.code === "Space" && !event.repeat && gameStarted && !paused && (grounded || activeGrind)) {
-    if (activeGrind) finishGrind();
-    verticalSpeed = 7 + Math.min(velocity.length() * 0.09, 1.4);
-    grounded = false;
-    jumpCount++;
-    $("#game-toast").textContent = "OLLIE!";
-    $("#game-toast").classList.remove("hidden");
-    window.setTimeout(() => {
-      if (pointerLocked) $("#game-toast").classList.add("hidden");
-    }, 850);
-  }
+  if (event.code === "Space" && !event.repeat && gameStarted && !paused) requestJump();
   if (event.code === "KeyE" && !event.repeat && gameStarted && !paused) {
     if (activeGrind) finishGrind();
     else startGrind();
@@ -638,46 +634,81 @@ function terrainGradient(x, z) {
   );
 }
 
-function startGrind() {
-  if (velocity.length() < 1.5) return;
+function requestJump() {
+  jumpBufferTime = 0.16;
+  if (grounded || coyoteTime > 0 || activeGrind) performJump();
+}
+
+function performJump() {
+  if (activeGrind) finishGrind();
+  verticalSpeed = 7.6 + Math.min(velocity.length() * 0.13, 2.2);
+  grounded = false;
+  coyoteTime = 0;
+  jumpBufferTime = 0;
+  jumpCount++;
+  $("#game-toast").textContent = "OLLIE!";
+  $("#game-toast").classList.remove("hidden");
+  window.setTimeout(() => {
+    if (pointerLocked) $("#game-toast").classList.add("hidden");
+  }, 850);
+}
+
+function findGrindRail(automatic = false) {
+  const boardHeight = player.position.y - 1.35;
   for (const rail of obstacles) {
     const local = new THREE.Vector3(player.position.x - rail.x, 0, player.position.z - rail.z)
       .applyAxisAngle(new THREE.Vector3(0, 1, 0), -rail.rotation);
-    const boardHeight = player.position.y - 1.35;
     if (
-      Math.abs(local.x) > rail.length / 2 + 0.35
-      || Math.abs(local.z) > 0.9
-      || Math.abs(boardHeight - (rail.y + rail.height)) > 1.05
+      Math.abs(local.x) > rail.length / 2 + (automatic ? 0.2 : 0.65)
+      || Math.abs(local.z) > (automatic ? 0.7 : 1.2)
+      || Math.abs(boardHeight - (rail.y + rail.height)) > (automatic ? 0.35 : 1.35)
     ) continue;
-
-    const tangent = new THREE.Vector3(Math.cos(rail.rotation), 0, -Math.sin(rail.rotation));
-    const projectedSpeed = velocity.dot(tangent);
-    const facing = new THREE.Vector3(0, 0, -1).applyAxisAngle(
-      new THREE.Vector3(0, 1, 0),
-      player.rotation.y,
-    );
-    const direction = Math.abs(projectedSpeed) > 0.25
-      ? Math.sign(projectedSpeed)
-      : Math.sign(facing.dot(tangent)) || 1;
-    const localPosition = new THREE.Vector3(
-      THREE.MathUtils.clamp(local.x, -rail.length / 2 + 0.12, rail.length / 2 - 0.12),
-      0,
-      0,
-    ).applyAxisAngle(new THREE.Vector3(0, 1, 0), rail.rotation);
-
-    activeGrind = { rail, direction, speed: Math.max(Math.abs(projectedSpeed), 2.5) };
-    grindDistance = 0;
-    grounded = false;
-    verticalSpeed = 0;
-    player.position.x = rail.x + localPosition.x;
-    player.position.z = rail.z + localPosition.z;
-    player.position.y = rail.y + rail.height + 1.605;
-    velocity.copy(tangent).multiplyScalar(direction * activeGrind.speed);
-    rideBoard.rotation.y = rail.rotation + Math.PI / 2 - player.rotation.y;
-    $("#game-toast").textContent = "GRINDING  ·  SPACE TO OLLIE";
-    $("#game-toast").classList.remove("hidden");
-    return;
+    return rail;
   }
+  return null;
+}
+
+function startGrind(rail = findGrindRail()) {
+  if (velocity.length() < 1.5) {
+    $("#game-toast").textContent = "BUILD SPEED TO GRIND";
+    $("#game-toast").classList.remove("hidden");
+    return false;
+  }
+  if (!rail) {
+    $("#game-toast").textContent = "OLLIE OVER A RAIL OR MOVE CLOSER";
+    $("#game-toast").classList.remove("hidden");
+    return false;
+  }
+
+  const local = new THREE.Vector3(player.position.x - rail.x, 0, player.position.z - rail.z)
+    .applyAxisAngle(new THREE.Vector3(0, 1, 0), -rail.rotation);
+  const tangent = new THREE.Vector3(Math.cos(rail.rotation), 0, -Math.sin(rail.rotation));
+  const projectedSpeed = velocity.dot(tangent);
+  const facing = new THREE.Vector3(0, 0, -1).applyAxisAngle(
+    new THREE.Vector3(0, 1, 0),
+    player.rotation.y,
+  );
+  const direction = Math.abs(projectedSpeed) > 0.25
+    ? Math.sign(projectedSpeed)
+    : Math.sign(facing.dot(tangent)) || 1;
+  const localPosition = new THREE.Vector3(
+    THREE.MathUtils.clamp(local.x, -rail.length / 2 + 0.12, rail.length / 2 - 0.12),
+    0,
+    0,
+  ).applyAxisAngle(new THREE.Vector3(0, 1, 0), rail.rotation);
+
+  activeGrind = { rail, direction, speed: THREE.MathUtils.clamp(Math.abs(projectedSpeed), 3, 9) };
+  grindDistance = 0;
+  grounded = false;
+  verticalSpeed = 0;
+  player.position.x = rail.x + localPosition.x;
+  player.position.z = rail.z + localPosition.z;
+  player.position.y = rail.y + rail.height + 1.605;
+  velocity.copy(tangent).multiplyScalar(direction * activeGrind.speed);
+  rideBoard.rotation.y = rail.rotation + Math.PI / 2 - player.rotation.y;
+  $("#game-toast").textContent = "GRINDING  ·  SPACE TO OLLIE";
+  $("#game-toast").classList.remove("hidden");
+  return true;
 }
 
 function finishGrind() {
@@ -698,6 +729,8 @@ function finishGrind() {
 
 function updatePlayer(delta) {
   if (!gameStarted || paused) return;
+  if (grounded) coyoteTime = 0.12;
+  else coyoteTime = Math.max(0, coyoteTime - delta);
   const previousX = player.position.x;
   const previousZ = player.position.z;
   const previousTerrain = terrainHeight(previousX, previousZ);
@@ -766,6 +799,10 @@ function updatePlayer(delta) {
   if (!grounded) {
     if (!activeGrind) verticalSpeed -= 19.5 * delta;
     player.position.y += verticalSpeed * delta;
+    if (!activeGrind && velocity.length() > 1.5) {
+      const rail = findGrindRail(true);
+      if (rail) startGrind(rail);
+    }
     if (player.position.y <= floor) {
       player.position.y = floor;
       verticalSpeed = 0;
@@ -780,8 +817,18 @@ function updatePlayer(delta) {
     const currentTerrain = floor - 1.65;
     const rampLipDrop = previousTerrain - currentTerrain;
     if (rampLipDrop > 0.08 && velocity.length() > 2) {
-      const approachGradient = terrainGradient(previousX, previousZ);
-      const movingUphill = approachGradient.x * velocity.x + approachGradient.y * velocity.z > 0.1;
+      const directionX = velocity.x / velocity.length();
+      const directionZ = velocity.z / velocity.length();
+      const approachDistance = 0.25;
+      const heightBehind = terrainHeight(
+        previousX - directionX * approachDistance,
+        previousZ - directionZ * approachDistance,
+      );
+      const heightAhead = terrainHeight(
+        previousX + directionX * approachDistance,
+        previousZ + directionZ * approachDistance,
+      );
+      const movingUphill = previousTerrain > heightBehind + 0.02 || heightAhead > previousTerrain + 0.02;
       if (movingUphill) {
         player.position.y = previousTerrain + 1.65;
         verticalSpeed = Math.min(6.5, velocity.length() * 0.55);
@@ -794,6 +841,8 @@ function updatePlayer(delta) {
       player.position.y = floor;
     }
   }
+  jumpBufferTime = Math.max(0, jumpBufferTime - delta);
+  if (grounded && jumpBufferTime > 0) performJump();
   const speed = Math.round(velocity.length() * 3.6);
   $("#speed-value").textContent = String(speed).padStart(2, "0");
   $("#speed-bar").style.width = `${Math.min(100, speed / 36)}%`;
