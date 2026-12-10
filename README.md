@@ -2,6 +2,8 @@
 
 A first-person skatepark game. Open `index.html` in a modern browser to play; the game loads Three.js from jsDelivr, so an internet connection is required.
 
+Play online: https://gitman-web.github.io/skate-3d-V.1/
+
 ## Play
 
 - Choose a deck and wheel color in the lobby; your loadout carries into the park.
