@@ -3,6 +3,9 @@ if (!THREE) throw new Error("Could not load the local Three.js library.");
 
 const $ = (selector) => document.querySelector(selector);
 const world = $("#world");
+const minimapCanvas = $("#minimap-canvas");
+const minimapContext = minimapCanvas.getContext("2d");
+if (!minimapContext) throw new Error("Could not create the minimap canvas.");
 const colors = {
   decks: [
     { name: "NIGHT SHIFT", color: "#e95a37", accent: "#f6d565" },
@@ -45,6 +48,10 @@ let pendingTrickScore = 0;
 const keys = new Set();
 const clock = new THREE.Clock();
 const obstacles = [];
+const villageColliders = [];
+const WORLD_LIMIT = 155;
+const MINIMAP_SIZE = 220;
+const PLAYER_SPAWN = new THREE.Vector3(107, 1.65, 12);
 const bankRampLayouts = [
   { x: -8.2, z: -3.2, width: 3.7, run: 3.6, height: 1.5, rotation: Math.PI },
   { x: 7.5, z: -10.5, width: 3.2, run: 4.4, height: 1.25, rotation: Math.PI },
@@ -65,8 +72,8 @@ const halfPipeLayout = {
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color("#a8bbb5");
-scene.fog = new THREE.Fog("#a8bbb5", 26, 100);
-const camera = new THREE.PerspectiveCamera(settings.fov, innerWidth / innerHeight, 0.1, 180);
+scene.fog = new THREE.Fog("#a8bbb5", 75, 280);
+const camera = new THREE.PerspectiveCamera(settings.fov, innerWidth / innerHeight, 0.1, 420);
 camera.rotation.order = "YXZ";
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
@@ -84,10 +91,11 @@ const sunlight = new THREE.DirectionalLight("#fff0d3", 3.2);
 sunlight.position.set(-12, 19, 9);
 sunlight.castShadow = true;
 sunlight.shadow.mapSize.set(2048, 2048);
-sunlight.shadow.camera.left = -28;
-sunlight.shadow.camera.right = 28;
-sunlight.shadow.camera.top = 28;
-sunlight.shadow.camera.bottom = -28;
+sunlight.shadow.camera.left = -155;
+sunlight.shadow.camera.right = 155;
+sunlight.shadow.camera.top = 155;
+sunlight.shadow.camera.bottom = -155;
+sunlight.shadow.camera.updateProjectionMatrix();
 scene.add(sunlight);
 
 function makeAsphaltTexture() {
@@ -125,8 +133,41 @@ function makeAsphaltTexture() {
   return texture;
 }
 
+function makeGrassTexture() {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 512;
+  const context = canvas.getContext("2d");
+  let state = 476921;
+  const random = () => {
+    state = (state * 1664525 + 1013904223) >>> 0;
+    return state / 4294967296;
+  };
+
+  context.fillStyle = "#79856e";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  for (let i = 0; i < 9000; i++) {
+    const shade = random() > 0.52 ? "44,59,43" : "221,210,165";
+    context.fillStyle = `rgba(${shade},${0.04 + random() * 0.16})`;
+    context.fillRect(random() * 512, random() * 512, 0.5 + random() * 1.3, 1 + random() * 3);
+  }
+  for (let i = 0; i < 90; i++) {
+    context.fillStyle = `rgba(59, 49, 37, ${0.025 + random() * 0.04})`;
+    context.beginPath();
+    context.ellipse(random() * 512, random() * 512, 8 + random() * 24, 4 + random() * 13, random() * Math.PI, 0, Math.PI * 2);
+    context.fill();
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(32, 32);
+  texture.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  return texture;
+}
+
 const materials = {
   asphalt: new THREE.MeshStandardMaterial({ map: makeAsphaltTexture(), roughness: 0.98 }),
+  grass: new THREE.MeshStandardMaterial({ map: makeGrassTexture(), roughness: 1 }),
   concrete: new THREE.MeshStandardMaterial({ color: "#c5c6bb", roughness: 0.92 }),
   darkConcrete: new THREE.MeshStandardMaterial({ color: "#777d77", roughness: 0.9 }),
   paint: new THREE.MeshStandardMaterial({ color: "#e7d9bb", roughness: 0.9 }),
@@ -163,7 +204,7 @@ function cylinder(parent, radiusTop, radiusBottom, height, position, material, r
 }
 
 function addGroundMark(points, material, radius, segments = 28) {
-  const curve = new THREE.CatmullRomCurve3(points.map(([x, z]) => new THREE.Vector3(x, -0.018, z)));
+  const curve = new THREE.CatmullRomCurve3(points.map(([x, z]) => new THREE.Vector3(x, 0.035, z)));
   const mark = new THREE.Mesh(new THREE.TubeGeometry(curve, segments, radius, 4, false), material);
   mark.receiveShadow = false;
   mark.castShadow = false;
@@ -196,44 +237,45 @@ function addStreetWear() {
   for (const skid of skidMarks) addGroundMark(skid, skidMaterial, 0.024, 36);
 }
 
+function addGroundLabel(text, x, z, width, y = 0.022) {
+  const canvas = document.createElement("canvas");
+  canvas.width = 512;
+  canvas.height = 128;
+  const context = canvas.getContext("2d");
+  context.font = `bold ${Math.min(62, 470 / (text.length * 0.62))}px monospace`;
+  context.textAlign = "center";
+  context.textBaseline = "middle";
+  context.fillStyle = "rgba(35, 40, 37, 0.48)";
+  context.fillText(text, canvas.width / 2, canvas.height / 2);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const label = new THREE.Mesh(
+    new THREE.PlaneGeometry(width, 1.2),
+    new THREE.MeshBasicMaterial({
+      map: texture,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+  );
+  label.rotation.x = -Math.PI / 2;
+  label.position.set(x, y, z);
+  label.receiveShadow = false;
+  label.castShadow = false;
+  scene.add(label);
+}
+
 function addParkLayout() {
   const addStripe = (x, z, length, width, rotation = 0) => {
     const stripe = box(
       scene,
       [width, 0.012, length],
-      [x, -0.02, z],
+      [x, 0.026, z],
       materials.paint,
       { castShadow: false, receiveShadow: false },
     );
     stripe.rotation.y = rotation;
-  };
-  const addZoneLabel = (text, x, z, width) => {
-    const canvas = document.createElement("canvas");
-    canvas.width = 512;
-    canvas.height = 128;
-    const context = canvas.getContext("2d");
-    context.font = "bold 62px monospace";
-    context.textAlign = "center";
-    context.textBaseline = "middle";
-    context.fillStyle = "rgba(35, 40, 37, 0.48)";
-    context.fillText(text, canvas.width / 2, canvas.height / 2);
-
-    const texture = new THREE.CanvasTexture(canvas);
-    texture.colorSpace = THREE.SRGBColorSpace;
-    const label = new THREE.Mesh(
-      new THREE.PlaneGeometry(width, 1.2),
-      new THREE.MeshBasicMaterial({
-        map: texture,
-        transparent: true,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-      }),
-    );
-    label.rotation.x = -Math.PI / 2;
-    label.position.set(x, -0.014, z);
-    label.receiveShadow = false;
-    label.castShadow = false;
-    scene.add(label);
   };
 
   for (const x of [-10.2, 10.2]) {
@@ -248,10 +290,11 @@ function addParkLayout() {
     addStripe((left + right) / 2, front, right - left, 0.065, Math.PI / 2);
   }
 
-  addZoneLabel("TRANSITION", -16, 8, 7.6);
-  addZoneLabel("STREET", 0, 8, 4.8);
-  addZoneLabel("TRANSITION", 16, 10, 7.6);
-  addZoneLabel("HALF PIPE", 0, 14.2, 5.2);
+  addGroundLabel("TRANSITION", -16, 8, 7.6);
+  addGroundLabel("STREET", 0, 8, 4.8);
+  addGroundLabel("TRANSITION", 16, 10, 7.6);
+  addGroundLabel("HALF PIPE", 0, 14.2, 5.2);
+  addGroundLabel("EAST YARD SKATEPARK", 0, -26, 13);
 }
 
 function addTree(x, z, scale, seed, castShadow = true) {
@@ -592,7 +635,7 @@ lobbyBoard.rotation.set(0.04, -0.48, -0.08);
 scene.add(lobbyBoard);
 
 const player = new THREE.Group();
-player.position.set(0, 1.65, 10);
+player.position.copy(PLAYER_SPAWN);
 scene.add(player);
 player.add(camera);
 const rideBoard = makeBoard();
@@ -601,15 +644,12 @@ rideBoard.rotation.set(0, 0, 0);
 player.add(rideBoard);
 
 function buildPark() {
-  box(scene, [140, 0.7, 140], [0, -0.38, 0], materials.asphalt, { castShadow: false });
+  box(scene, [340, 0.7, 340], [0, -0.38, 0], materials.grass, { castShadow: false });
+  box(scene, [100, 0.04, 80], [0, -0.044, 0], materials.asphalt, { castShadow: false });
   addStreetWear();
   addParkLayout();
 
-  // Park boundary, worn brick walls, and scattered lights.
-  box(scene, [90, 4, 0.8], [0, 1.6, -33], materials.brick);
-  box(scene, [90, 4, 0.8], [0, 1.6, 33], materials.brick);
-  box(scene, [0.8, 4, 66], [-45, 1.6, 0], materials.brick);
-  box(scene, [0.8, 4, 66], [45, 1.6, 0], materials.brick);
+  // Open park edges keep the old yard connected to the rest of the town.
   for (const x of [-28, -14, 14, 28]) {
     box(scene, [0.13, 6, 0.13], [x, 3, -26], materials.darkSteel);
     box(scene, [5, 0.11, 0.16], [x, 6, -26], materials.darkSteel);
@@ -634,7 +674,6 @@ function buildPark() {
   for (let i = 0; i < 4; i++) {
     const z = -23 + i * 15;
     addTree(-49, z, 1.1 + (i % 2) * 0.18, 380 + i, false);
-    addTree(49, z + 4, 1.12 + (i % 2) * 0.16, 390 + i, false);
   }
 
   for (const ramp of bankRampLayouts) {
@@ -666,6 +705,111 @@ function buildPark() {
   for (const [x, z] of [[-25, -9], [25, 19], [-31, 18], [31, -15]]) {
     box(scene, [2.1, 0.7, 2.1], [x, 0.35, z], materials.green);
     addTree(x, z, 0.82, Math.round(x * 13 + z * 7));
+  }
+}
+
+function buildVillage() {
+  const wallMaterials = ["#c18a6b", "#d4c6a6", "#82928a", "#b8a188"].map(
+    (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.94 }),
+  );
+  const roofMaterials = [
+    new THREE.MeshStandardMaterial({ color: "#454a45", roughness: 0.95 }),
+    new THREE.MeshStandardMaterial({ color: "#76594b", roughness: 0.94 }),
+    new THREE.MeshStandardMaterial({ color: "#59645e", roughness: 0.96 }),
+  ];
+  const windowMaterial = new THREE.MeshStandardMaterial({ color: "#849d98", roughness: 0.3, metalness: 0.12 });
+  const trimMaterial = new THREE.MeshStandardMaterial({ color: "#e5d7b9", roughness: 0.9 });
+  const doorMaterial = new THREE.MeshStandardMaterial({ color: "#4b5048", roughness: 0.88 });
+  const signMaterial = new THREE.MeshStandardMaterial({ color: "#e6c777", roughness: 0.8 });
+
+  const addHouse = (x, z, index, isShop = false) => {
+    const width = isShop ? 12 : 9.5;
+    const depth = isShop ? 9.5 : 8.5;
+    const wallHeight = isShop ? 4.8 : 4.15;
+    const group = new THREE.Group();
+    group.position.set(x, 0, z);
+    box(group, [width, wallHeight, depth], [0, wallHeight / 2, 0], isShop ? wallMaterials[1] : wallMaterials[index % wallMaterials.length]);
+
+    const roofShape = new THREE.Shape();
+    roofShape.moveTo(-width / 2 - 0.35, 0);
+    roofShape.lineTo(width / 2 + 0.35, 0);
+    roofShape.lineTo(0, isShop ? 1.6 : 2.35);
+    roofShape.closePath();
+    const roofGeometry = new THREE.ExtrudeGeometry(roofShape, { depth: depth + 0.7, bevelEnabled: false });
+    roofGeometry.translate(0, wallHeight, -(depth + 0.7) / 2);
+    const roof = new THREE.Mesh(roofGeometry, roofMaterials[index % roofMaterials.length]);
+    roof.castShadow = true;
+    roof.receiveShadow = true;
+    group.add(roof);
+
+    const front = depth / 2 + 0.065;
+    if (isShop) {
+      box(group, [3.7, 2.7, 0.12], [-3.6, 1.85, front], windowMaterial);
+      box(group, [3.7, 2.7, 0.12], [3.6, 1.85, front], windowMaterial);
+      box(group, [1.35, 2.4, 0.14], [0, 1.25, front], doorMaterial);
+      box(group, [width + 0.15, 0.72, 0.26], [0, 4.1, front + 0.05], materials.darkSteel);
+      box(group, [width - 0.5, 0.52, 0.05], [0, 4.1, front + 0.2], signMaterial);
+      addGroundLabel("CORNER SHOP", x, z + depth / 2 + 1.3, 5);
+    } else {
+      box(group, [1.55, 1.3, 0.12], [-2.25, 2.72, front], trimMaterial);
+      box(group, [1.35, 1.1, 0.14], [-2.25, 2.72, front + 0.04], windowMaterial);
+      box(group, [1.55, 1.3, 0.12], [2.25, 2.72, front], trimMaterial);
+      box(group, [1.35, 1.1, 0.14], [2.25, 2.72, front + 0.04], windowMaterial);
+      box(group, [1.15, 2.35, 0.14], [0, 1.15, front], doorMaterial);
+      box(group, [1.65, 0.12, 0.9], [0, 0.06, depth / 2 + 0.42], materials.concrete);
+    }
+
+    scene.add(group);
+    villageColliders.push({ x, z, halfWidth: width / 2 + 0.25, halfDepth: depth / 2 + 0.25 });
+  };
+
+  for (const z of [-72, -48, -24, 0, 24, 48, 72]) {
+    box(scene, [96, 0.025, 6.5], [106, -0.014, z], materials.asphalt, { castShadow: false, receiveShadow: false });
+  }
+  for (const x of [62, 92, 122, 152]) {
+    box(scene, [6.5, 0.025, 150], [x, -0.014, 0], materials.asphalt, { castShadow: false, receiveShadow: false });
+  }
+  box(scene, [110, 0.03, 9.5], [99, -0.008, 0], materials.darkConcrete, { castShadow: false, receiveShadow: false });
+
+  for (const x of [62, 92, 122, 152]) {
+    for (let z = -65; z <= 65; z += 13) {
+      box(scene, [0.14, 0.012, 3.2], [x, 0.006, z], materials.paint, { castShadow: false, receiveShadow: false });
+    }
+  }
+  for (let x = 53; x <= 145; x += 12) {
+    box(scene, [4.5, 0.012, 0.16], [x, 0.006, 0], materials.paint, { castShadow: false, receiveShadow: false });
+  }
+
+  for (const x of [77, 107, 137]) {
+    for (const z of [-60, -36, -12, 12, 36, 60]) {
+      if (x === 107 && z === 12) continue;
+      addHouse(x, z, Math.round((x + z) / 12), x === 107 && z === -12);
+    }
+  }
+
+  box(scene, [20, 0.06, 18], [107, 0.005, 12], materials.concrete, { castShadow: false });
+  box(scene, [1.2, 0.12, 1.2], [98, 0.095, 5], materials.brick);
+  box(scene, [1.2, 0.12, 1.2], [116, 0.095, 5], materials.brick);
+  box(scene, [1.2, 0.12, 1.2], [98, 0.095, 19], materials.brick);
+  box(scene, [1.2, 0.12, 1.2], [116, 0.095, 19], materials.brick);
+  addGroundLabel("VILLAGE SQUARE", 107, 12, 9, 0.04);
+
+  for (const z of [-60, -30, 30, 60]) {
+    const poleX = 56;
+    box(scene, [0.16, 5.4, 0.16], [poleX, 2.7, z], materials.darkSteel);
+    box(scene, [1.1, 0.16, 0.2], [poleX + 0.42, 5.25, z], materials.darkSteel);
+    box(scene, [0.42, 0.12, 0.24], [poleX + 0.82, 5.18, z], materials.orange, { castShadow: false });
+    villageColliders.push({ x: poleX, z, halfWidth: 0.3, halfDepth: 0.3 });
+  }
+
+  for (let i = 0; i < 8; i++) {
+    const offset = -126 + i * 36;
+    addTree(offset, -145, 1.05 + (i % 3) * 0.12, 700 + i, false);
+    addTree(offset, 145, 1.08 + (i % 2) * 0.14, 730 + i, false);
+    if (i % 2 === 0) {
+      addTree(-145, offset, 1.08 + (i % 3) * 0.12, 760 + i, false);
+      addTree(145, offset, 1.05 + (i % 2) * 0.16, 790 + i, false);
+    }
   }
 }
 
@@ -883,6 +1027,7 @@ function addRail(x, y, z, length, height, rotation = 0) {
 }
 
 buildPark();
+buildVillage();
 applyBoardStyle();
 
 const deckSwatches = $("#deck-swatches");
@@ -933,7 +1078,7 @@ $("#start-button").addEventListener("click", () => {
   $("#lobby").classList.add("hidden");
   $("#game-hud").classList.remove("hidden");
   $("#game-toast").classList.remove("hidden");
-  player.position.set(0, 1.65, 10);
+  player.position.copy(PLAYER_SPAWN);
   velocity.set(0, 0, 0);
   verticalSpeed = 0;
   grounded = true;
@@ -961,7 +1106,7 @@ $("#lobby-button").addEventListener("click", () => {
   $("#pause-screen").classList.add("hidden");
   $("#game-hud").classList.add("hidden");
   $("#lobby").classList.remove("hidden");
-  player.position.set(0, 1.65, 10);
+  player.position.copy(PLAYER_SPAWN);
   velocity.set(0, 0, 0);
   verticalSpeed = 0;
   grounded = true;
@@ -1032,6 +1177,27 @@ document.addEventListener("keydown", (event) => {
 });
 document.addEventListener("keyup", (event) => keys.delete(event.code));
 window.addEventListener("blur", () => keys.clear());
+
+function resolveVillageCollisions() {
+  const clearance = 0.55;
+  for (const collider of villageColliders) {
+    const dx = player.position.x - collider.x;
+    const dz = player.position.z - collider.z;
+    const overlapX = collider.halfWidth + clearance - Math.abs(dx);
+    const overlapZ = collider.halfDepth + clearance - Math.abs(dz);
+    if (overlapX <= 0 || overlapZ <= 0) continue;
+
+    if (overlapX < overlapZ) {
+      const direction = Math.sign(dx) || -Math.sign(velocity.x) || 1;
+      player.position.x = collider.x + direction * (collider.halfWidth + clearance);
+      velocity.x = 0;
+    } else {
+      const direction = Math.sign(dz) || -Math.sign(velocity.z) || 1;
+      player.position.z = collider.z + direction * (collider.halfDepth + clearance);
+      velocity.z = 0;
+    }
+  }
+}
 
 function terrainHeight(x, z) {
   let height = 0;
@@ -1285,8 +1451,9 @@ function updatePlayer(delta) {
     player.position.x += velocity.x * delta;
     player.position.z += velocity.z * delta;
   }
-  player.position.x = THREE.MathUtils.clamp(player.position.x, -41, 41);
-  player.position.z = THREE.MathUtils.clamp(player.position.z, -30, 30);
+  resolveVillageCollisions();
+  player.position.x = THREE.MathUtils.clamp(player.position.x, -WORLD_LIMIT, WORLD_LIMIT);
+  player.position.z = THREE.MathUtils.clamp(player.position.z, -WORLD_LIMIT, WORLD_LIMIT);
 
   const floor = terrainHeight(player.position.x, player.position.z) + 1.65;
   if (!grounded) {
@@ -1386,7 +1553,98 @@ function updatePlayer(delta) {
   for (const wheel of rideBoard.userData.wheels) wheel.rotateY(-rollingSpeed * delta / 0.125);
 }
 
+function drawMinimap() {
+  const context = minimapContext;
+  const size = MINIMAP_SIZE;
+  const margin = 12;
+  const scale = (size - margin * 2) / (WORLD_LIMIT * 2);
+  const project = (x, z) => [size / 2 + x * scale, size / 2 + z * scale];
+  const drawRect = (x, z, width, depth, color) => {
+    const [left, top] = project(x - width / 2, z - depth / 2);
+    const [right, bottom] = project(x + width / 2, z + depth / 2);
+    context.fillStyle = color;
+    context.fillRect(left, top, right - left, bottom - top);
+  };
+  const drawRoad = (x1, z1, x2, z2, width, color) => {
+    const [startX, startY] = project(x1, z1);
+    const [endX, endY] = project(x2, z2);
+    context.strokeStyle = color;
+    context.lineWidth = width * scale;
+    context.lineCap = "round";
+    context.beginPath();
+    context.moveTo(startX, startY);
+    context.lineTo(endX, endY);
+    context.stroke();
+  };
+
+  context.clearRect(0, 0, size, size);
+  context.fillStyle = "#79856f";
+  context.fillRect(0, 0, size, size);
+  drawRect(0, 0, 92, 70, "#646d60");
+  drawRect(107, 0, 99, 164, "#879078");
+
+  for (const x of [62, 92, 122, 152]) drawRoad(x, -78, x, 78, 6.5, "#b8b39f");
+  for (const z of [-72, -48, -24, 0, 24, 48, 72]) drawRoad(58, z, 156, z, z === 0 ? 9.5 : 6.5, "#b8b39f");
+
+  context.strokeStyle = "#d8d0b8";
+  context.lineWidth = 1.5;
+  const [parkLeft, parkTop] = project(-45, -33);
+  const [parkRight, parkBottom] = project(45, 33);
+  context.strokeRect(parkLeft, parkTop, parkRight - parkLeft, parkBottom - parkTop);
+  drawRect(0, -3.5, 4.2, 2.5, "#bdc0b1");
+  drawRect(-8, -8, 4, 3.6, "#d7d0bc");
+  drawRect(8, -10.5, 3.2, 4.4, "#d7d0bc");
+  drawRect(0, 23, 11.6, 16, "#a9aa9a");
+
+  for (const x of [77, 107, 137]) {
+    for (const z of [-60, -36, -12, 12, 36, 60]) {
+      if (x === 107 && z === 12) continue;
+      drawRect(x, z, x === 107 && z === -12 ? 12 : 9.5, x === 107 && z === -12 ? 9.5 : 8.5, "#b58064");
+    }
+  }
+  drawRect(107, 12, 20, 18, "#c5c6b7");
+
+  context.fillStyle = "#f3dfb2";
+  context.font = "700 8px ui-monospace, monospace";
+  context.textAlign = "center";
+  context.textBaseline = "middle";
+  const [parkLabelX, parkLabelY] = project(0, -27);
+  context.fillText("PARK", parkLabelX, parkLabelY);
+  const [villageLabelX, villageLabelY] = project(107, 4);
+  context.fillText("VILLAGE", villageLabelX, villageLabelY);
+
+  const [playerX, playerY] = project(player.position.x, player.position.z);
+  context.save();
+  context.translate(playerX, playerY);
+  context.rotate(-player.rotation.y);
+  context.fillStyle = "#f05a35";
+  context.strokeStyle = "#fff4df";
+  context.lineWidth = 1.4;
+  context.beginPath();
+  context.moveTo(0, -7);
+  context.lineTo(5, 5);
+  context.lineTo(0, 3);
+  context.lineTo(-5, 5);
+  context.closePath();
+  context.fill();
+  context.stroke();
+  context.restore();
+
+  context.strokeStyle = "rgba(245, 239, 218, 0.75)";
+  context.lineWidth = 1;
+  context.strokeRect(0.5, 0.5, size - 1, size - 1);
+
+  const district = Math.abs(player.position.x) < 46 && Math.abs(player.position.z) < 35
+    ? "EAST YARD"
+    : player.position.x > 55 && Math.abs(player.position.z) < 85
+      ? "VILLAGE"
+      : "OPEN WORLD";
+  const districtLabel = $("#hud-district");
+  if (districtLabel && districtLabel.textContent !== district) districtLabel.textContent = district;
+}
+
 let menuTime = 0;
+let minimapTimer = 0;
 function animate() {
   requestAnimationFrame(animate);
   const delta = Math.min(clock.getDelta(), 0.04);
@@ -1396,6 +1654,11 @@ function animate() {
     lobbyBoard.position.y = 0.17 + Math.sin(menuTime * 1.4) * 0.045;
   }
   updatePlayer(delta);
+  minimapTimer -= delta;
+  if (minimapTimer <= 0) {
+    drawMinimap();
+    minimapTimer = 0.1;
+  }
   renderer.render(scene, camera);
 }
 animate();

@@ -27,7 +27,7 @@
           <div class="hero-copy">
             <div class="eyebrow"><span class="eyebrow-line"></span> YOUR SPOT. YOUR RULES.</div>
             <h1>MAKE<br />SOME<br /><span>NOISE.</span></h1>
-            <p class="hero-description">No crowd. No judges. Just you, your board, and a whole lot of concrete.</p>
+            <p class="hero-description">Cruise the village streets, find the East Yard skatepark, and make the whole town your spot.</p>
             <div class="hero-actions">
               <button class="button button-primary" id="start-button">
                 <span>DROP IN</span><span class="button-arrow">↗</span>
@@ -64,7 +64,7 @@
         <section class="game-hud hidden" id="game-hud" aria-live="polite">
           <div class="hud-top-left">
             <div class="hud-tag"><i></i> FREE SKATE</div>
-            <div class="hud-location">EAST YARD <span>/</span> AFTER HOURS</div>
+            <div class="hud-location"><span id="hud-district">EAST YARD</span> <span>/</span> AFTER HOURS</div>
           </div>
           <div class="crosshair" aria-hidden="true"><i></i></div>
           <div class="hud-bottom-left">
@@ -78,6 +78,11 @@
           </div>
           <div class="game-toast" id="game-toast">CLICK TO RIDE <span>·</span> ESC TO PAUSE</div>
           <div class="game-controls">W/S PUSH · A/D STEER · SPACE OLLIE · Q KICKFLIP · E SHUVIT / GRIND</div>
+          <aside class="minimap-panel" aria-label="Village and skatepark minimap">
+            <div class="minimap-heading"><span>LOCAL MAP</span><span>N ↑</span></div>
+            <canvas id="minimap-canvas" width="220" height="220" aria-label="Map showing your location, village, and East Yard skatepark"></canvas>
+            <div class="minimap-legend"><span><i class="map-player-dot"></i> YOU</span><span><i class="map-park-dot"></i> PARK</span></div>
+          </aside>
         </section>
       </main>
 
