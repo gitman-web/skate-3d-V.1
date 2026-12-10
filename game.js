@@ -38,6 +38,10 @@ let jumpBufferTime = 0;
 let coyoteTime = 0;
 let olliePop = 0;
 let landingCompression = 0;
+const tricksThisAir = new Set();
+const trickAnimations = [];
+const completedTricks = [];
+let pendingTrickScore = 0;
 const keys = new Set();
 const clock = new THREE.Clock();
 const obstacles = [];
@@ -585,6 +589,10 @@ $("#start-button").addEventListener("click", () => {
   coyoteTime = 0;
   olliePop = 0;
   landingCompression = 0;
+  tricksThisAir.clear();
+  trickAnimations.length = 0;
+  completedTricks.length = 0;
+  pendingTrickScore = 0;
   player.rotation.y = 0;
   rideBoard.position.y = -1.35;
   rideBoard.rotation.set(0, 0, 0);
@@ -609,6 +617,10 @@ $("#lobby-button").addEventListener("click", () => {
   coyoteTime = 0;
   olliePop = 0;
   landingCompression = 0;
+  tricksThisAir.clear();
+  trickAnimations.length = 0;
+  completedTricks.length = 0;
+  pendingTrickScore = 0;
   player.rotation.y = 0;
   rideBoard.position.y = -1.35;
   rideBoard.rotation.set(0, 0, 0);
@@ -658,8 +670,9 @@ document.addEventListener("keydown", (event) => {
   keys.add(event.code);
   if (event.code === "Escape" && gameStarted && !paused) showPause();
   if (event.code === "Space" && !event.repeat && gameStarted && !paused) requestJump();
+  if (event.code === "KeyQ" && !event.repeat && gameStarted && !paused) performBoardTrick("kickflip");
   if (event.code === "KeyE" && !event.repeat && gameStarted && !paused) {
-    if (activeGrind) finishGrind();
+    if (activeGrind || !grounded) performBoardTrick("360 shuvit");
     else startGrind();
   }
 });
@@ -725,6 +738,55 @@ function performJump() {
   window.setTimeout(() => {
     if (pointerLocked) $("#game-toast").classList.add("hidden");
   }, 850);
+}
+
+function performBoardTrick(name) {
+  const tricks = {
+    kickflip: { label: "KICKFLIP", axis: "roll", angle: Math.PI * 2, duration: 0.62, points: 180 },
+    "360 shuvit": { label: "360 SHUVIT", axis: "yaw", angle: Math.PI * 2, duration: 0.7, points: 240 },
+  };
+  const trick = tricks[name];
+  if (grounded && !activeGrind) {
+    $("#game-toast").textContent = "OLLIE FIRST, THEN TRICK";
+    $("#game-toast").classList.remove("hidden");
+    return;
+  }
+  if (tricksThisAir.has(name)) return;
+  if (activeGrind) {
+    finishGrind();
+    grounded = false;
+    verticalSpeed = Math.max(verticalSpeed, 4.2);
+  }
+  tricksThisAir.add(name);
+  trickAnimations.push({ ...trick, elapsed: 0 });
+  jumpCount = Math.max(1, jumpCount);
+  $("#game-toast").textContent = trick.label;
+  $("#game-toast").classList.remove("hidden");
+}
+
+function advanceTrickAnimations(delta) {
+  let roll = 0;
+  let yaw = 0;
+  let animating = false;
+  let completed = false;
+  for (let i = trickAnimations.length - 1; i >= 0; i--) {
+    const trick = trickAnimations[i];
+    trick.elapsed += delta;
+    const progress = Math.min(1, trick.elapsed / trick.duration);
+    if (progress === 1) {
+      const comboMultiplier = 1 + (tricksThisAir.size - 1) * 0.5;
+      pendingTrickScore += Math.round(trick.points * comboMultiplier);
+      completedTricks.unshift(trick.label);
+      trickAnimations.splice(i, 1);
+      completed = true;
+      continue;
+    }
+    const easedProgress = progress * progress * (3 - 2 * progress);
+    if (trick.axis === "roll") roll += trick.angle * easedProgress;
+    else yaw += trick.angle * easedProgress;
+    animating = true;
+  }
+  return { roll, yaw, animating, completed };
 }
 
 function findGrindRail(automatic = false) {
@@ -805,6 +867,7 @@ function updatePlayer(delta) {
   if (!gameStarted || paused) return;
   if (grounded) coyoteTime = 0.12;
   else coyoteTime = Math.max(0, coyoteTime - delta);
+  const trickPose = advanceTrickAnimations(delta);
   const previousX = player.position.x;
   const previousZ = player.position.z;
   const previousTerrain = terrainHeight(previousX, previousZ);
@@ -883,9 +946,18 @@ function updatePlayer(delta) {
       verticalSpeed = 0;
       grounded = true;
       if (jumpCount > 0) {
-        score += Math.round(100 + velocity.length() * 18);
+        const landingScore = Math.round(100 + velocity.length() * 18 + pendingTrickScore);
+        score += landingScore;
         $("#trick-score").textContent = score.toLocaleString();
+        if (completedTricks.length) {
+          $("#game-toast").textContent = `${completedTricks.join(" + ")}  +${landingScore}`;
+          $("#game-toast").classList.remove("hidden");
+        }
         jumpCount = 0;
+        pendingTrickScore = 0;
+        completedTricks.length = 0;
+        tricksThisAir.clear();
+        trickAnimations.length = 0;
       }
     }
   } else {
@@ -925,7 +997,9 @@ function updatePlayer(delta) {
   $("#speed-bar").style.width = `${Math.min(100, speed / 36)}%`;
   const lateralSpeed = velocity.x * Math.cos(player.rotation.y) - velocity.z * Math.sin(player.rotation.y);
   const boardLean = THREE.MathUtils.clamp(-steer * 0.1 - lateralSpeed * 0.02, -0.25, 0.25);
-  rideBoard.rotation.z = THREE.MathUtils.damp(rideBoard.rotation.z, boardLean, 6, delta);
+  if (grounded || trickPose.completed) rideBoard.rotation.z = boardLean;
+  else if (trickPose.animating) rideBoard.rotation.z = boardLean + trickPose.roll;
+  else rideBoard.rotation.z = THREE.MathUtils.damp(rideBoard.rotation.z, boardLean, 6, delta);
   const boardForward = new THREE.Vector3(0, 0, -1).applyAxisAngle(
     new THREE.Vector3(0, 1, 0),
     player.rotation.y,
@@ -937,6 +1011,8 @@ function updatePlayer(delta) {
     : -verticalSpeed * 0.022 + olliePop;
   rideBoard.position.y = -1.35 - landingCompression * 0.08;
   rideBoard.rotation.x = THREE.MathUtils.damp(rideBoard.rotation.x, boardPitch, 5, delta);
+  const grindYaw = activeGrind ? activeGrind.rail.rotation + Math.PI / 2 - player.rotation.y : 0;
+  rideBoard.rotation.y = grindYaw + (grounded ? 0 : trickPose.yaw);
   const rollingSpeed = activeGrind ? activeGrind.speed : velocity.dot(boardForward);
   for (const wheel of rideBoard.userData.wheels) wheel.rotateY(-rollingSpeed * delta / 0.125);
 }
