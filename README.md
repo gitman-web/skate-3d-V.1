@@ -8,7 +8,8 @@ Open the [browser preview](https://htmlpreview.github.io/?https://github.com/git
 
 ## Play offline
 
-Download and extract the repository, then open `index.html` in a modern browser.
+Here is the version 1 of the game https://github.com/gitman-web/skate-3d-V.1/releases/download/v1.0.0-offline/concrete-dreams-offline.zip
+in a modern browser.
 
 ## Play
 
