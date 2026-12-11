@@ -41,6 +41,17 @@ let jumpBufferTime = 0;
 let coyoteTime = 0;
 let olliePop = 0;
 let landingCompression = 0;
+let jumpHoldTime = 0;
+let cameraShake = 0;
+let sessionTime = 0;
+let comboTime = 0;
+let bestScore = Number(localStorage.getItem("concrete-dreams-best") || 0);
+let audioContext = null;
+let masterGain = null;
+let dustTimer = 0;
+let rideCameraRoll = 0;
+let pushCooldown = 0;
+let pushStrokeTime = 1;
 const tricksThisAir = new Set();
 const trickAnimations = [];
 const completedTricks = [];
@@ -51,6 +62,14 @@ const obstacles = [];
 const villageColliders = [];
 const WORLD_LIMIT = 155;
 const MINIMAP_SIZE = 220;
+const MAP_EXTENT = 165;
+const JUMP_GRAVITY = 19.5;
+const OLLIE_POP_DURATION = 0.24;
+const JUMP_HOLD_DURATION = 0.14;
+const JUMP_HOLD_ACCELERATION = 8.5;
+const MOTION_SUBSTEP = 0.018;
+const PUSH_STROKE_DURATION = 0.58;
+const PUSH_CONTACT_TIME = 0.31;
 const PLAYER_SPAWN = new THREE.Vector3(107, 1.65, 12);
 const bankRampLayouts = [
   { x: -8.2, z: -3.2, width: 3.7, run: 3.6, height: 1.5, rotation: Math.PI },
@@ -69,34 +88,109 @@ const halfPipeLayout = {
   platformWidth: 1.2,
   rotation: 0,
 };
+const mapAreas = [
+  { id: "downtown", name: "DOWNTOWN", subtitle: "THE CITY PLAZA", minX: -145, maxX: -25, minZ: -155, maxZ: -55, color: "#d99b59" },
+  { id: "boardwalk", name: "RIVERFRONT", subtitle: "THE BOARDWALK", minX: -24, maxX: 155, minZ: -155, maxZ: -88, color: "#63b6b0" },
+  { id: "village", name: "OLD TOWN", subtitle: "THE VILLAGE", minX: 52, maxX: 160, minZ: -86, maxZ: 88, color: "#e5bd70" },
+  { id: "east-yard", name: "EAST YARD", subtitle: "THE SKATEPARK", minX: -50, maxX: 50, minZ: -40, maxZ: 40, color: "#ed603b" },
+];
+const outskirtsArea = { id: "outskirts", name: "OPEN COUNTRY", subtitle: "MAKE YOUR OWN LINE", color: "#8da377" };
+let currentAreaId = null;
+let areaBannerTime = 0;
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color("#a8bbb5");
-scene.fog = new THREE.Fog("#a8bbb5", 75, 280);
+scene.fog = new THREE.Fog("#a8bbb5", 95, 260);
 const camera = new THREE.PerspectiveCamera(settings.fov, innerWidth / innerHeight, 0.1, 420);
 camera.rotation.order = "YXZ";
+const cameraDirection = new THREE.Vector3();
 
-const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+const renderer = new THREE.WebGLRenderer({
+  antialias: true,
+  powerPreference: "high-performance",
+  logarithmicDepthBuffer: true,
+});
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.15;
+renderer.toneMappingExposure = 1.08;
+renderer.setClearColor("#a8bbb5", 1);
 world.appendChild(renderer.domElement);
 
-scene.add(new THREE.HemisphereLight("#e3eee4", "#56514a", 2.1));
-const sunlight = new THREE.DirectionalLight("#fff0d3", 3.2);
+scene.add(new THREE.HemisphereLight("#d9ede7", "#5b5548", 1.8));
+const sunlight = new THREE.DirectionalLight("#fff1cf", 3.35);
 sunlight.position.set(-12, 19, 9);
 sunlight.castShadow = true;
-sunlight.shadow.mapSize.set(2048, 2048);
-sunlight.shadow.camera.left = -155;
-sunlight.shadow.camera.right = 155;
-sunlight.shadow.camera.top = 155;
-sunlight.shadow.camera.bottom = -155;
+sunlight.shadow.mapSize.set(4096, 4096);
+sunlight.shadow.camera.left = -115;
+sunlight.shadow.camera.right = 115;
+sunlight.shadow.camera.top = 115;
+sunlight.shadow.camera.bottom = -115;
+sunlight.shadow.camera.near = 1;
+sunlight.shadow.camera.far = 180;
+sunlight.shadow.bias = -0.00018;
+sunlight.shadow.normalBias = 0.025;
 sunlight.shadow.camera.updateProjectionMatrix();
 scene.add(sunlight);
+scene.add(sunlight.target);
+
+const fillLight = new THREE.DirectionalLight("#9fc3b7", 0.55);
+fillLight.position.set(18, 8, -22);
+scene.add(fillLight);
+
+function makeSky() {
+  const geometry = new THREE.SphereGeometry(340, 32, 20);
+  const material = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    uniforms: {
+      topColor: { value: new THREE.Color("#75a0a5") },
+      horizonColor: { value: new THREE.Color("#d7d9c7") },
+      bottomColor: { value: new THREE.Color("#eee9d6") },
+      offset: { value: 12 },
+      exponent: { value: 0.72 },
+    },
+    vertexShader: `
+      varying vec3 vWorldPosition;
+      void main() {
+        vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+        vWorldPosition = worldPosition.xyz;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 topColor;
+      uniform vec3 horizonColor;
+      uniform vec3 bottomColor;
+      uniform float offset;
+      uniform float exponent;
+      varying vec3 vWorldPosition;
+      void main() {
+        float h = normalize(vWorldPosition + vec3(0.0, offset, 0.0)).y;
+        float upperMix = pow(max(h, 0.0), exponent);
+        float lowerMix = smoothstep(-0.35, 0.08, h);
+        vec3 color = mix(bottomColor, horizonColor, lowerMix);
+        color = mix(color, topColor, upperMix);
+        gl_FragColor = vec4(color, 1.0);
+      }
+    `,
+  });
+  const sky = new THREE.Mesh(geometry, material);
+  sky.renderOrder = -100;
+  scene.add(sky);
+  return sky;
+}
+const sky = makeSky();
+
+const sunDisc = new THREE.Mesh(
+  new THREE.SphereGeometry(4.8, 24, 12),
+  new THREE.MeshBasicMaterial({ color: "#fff2c7", fog: false }),
+);
+sunDisc.position.set(-82, 68, -140);
+scene.add(sunDisc);
 
 function makeAsphaltTexture() {
   const canvas = document.createElement("canvas");
@@ -512,55 +606,151 @@ function drawDeckGraphic(context, style) {
   context.restore();
 }
 
+function makeGripTapeTexture() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 512;
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("Could not create the skateboard grip texture.");
+  context.fillStyle = "#252a28";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  let state = 19463;
+  for (let i = 0; i < 5200; i++) {
+    state = (state * 1664525 + 1013904223) >>> 0;
+    const x = state % canvas.width;
+    state = (state * 1664525 + 1013904223) >>> 0;
+    const y = state % canvas.height;
+    context.fillStyle = state & 1 ? "rgba(255,255,255,.11)" : "rgba(0,0,0,.2)";
+    context.fillRect(x, y, 1, 1);
+  }
+  context.fillStyle = "rgba(226,216,190,.58)";
+  context.font = "700 18px Arial, sans-serif";
+  context.textAlign = "center";
+  context.textBaseline = "middle";
+  context.fillText("CD", canvas.width / 2, canvas.height / 2);
+  context.fillStyle = "rgba(226,216,190,.32)";
+  context.font = "8px monospace";
+  context.fillText("CONCRETE DREAMS", canvas.width / 2, canvas.height / 2 + 17);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+function makeWoodPlyTexture() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 64;
+  canvas.height = 128;
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("Could not create the skateboard ply texture.");
+  for (let ply = 0; ply < 7; ply++) {
+    context.fillStyle = ply % 2 ? "#e1c49a" : "#b98757";
+    context.fillRect(0, ply * 18, canvas.width, 18);
+    context.fillStyle = "rgba(75, 48, 30, .32)";
+    context.fillRect(0, ply * 18, canvas.width, 2);
+  }
+  context.fillStyle = "#7a5035";
+  context.fillRect(0, 126, canvas.width, 2);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+const gripTapeTexture = makeGripTapeTexture();
+const woodPlyTexture = makeWoodPlyTexture();
+
 function makeBoard() {
   const group = new THREE.Group();
   const wheels = [];
-  const deckShape = new THREE.Shape();
-  deckShape.moveTo(-0.3, -0.88);
-  deckShape.quadraticCurveTo(-0.38, -0.99, -0.25, -1.02);
-  deckShape.quadraticCurveTo(0, -1.06, 0.25, -1.02);
-  deckShape.quadraticCurveTo(0.38, -0.99, 0.3, -0.88);
-  deckShape.lineTo(0.3, 0.88);
-  deckShape.quadraticCurveTo(0.38, 0.99, 0.25, 1.02);
-  deckShape.quadraticCurveTo(0, 1.06, -0.25, 1.02);
-  deckShape.quadraticCurveTo(-0.38, 0.99, -0.3, 0.88);
-  deckShape.closePath();
-  const deckGeo = new THREE.ExtrudeGeometry(deckShape, { depth: 0.095, bevelEnabled: true, bevelSegments: 2, steps: 1, bevelSize: 0.035, bevelThickness: 0.035 });
-  deckGeo.translate(0, 0, -0.0475);
-  deckGeo.rotateX(-Math.PI / 2);
-  const deckMaterial = new THREE.MeshStandardMaterial({ color: colors.decks[selectedDeck].color, roughness: 0.5, metalness: 0.03 });
-  const deck = new THREE.Mesh(deckGeo, deckMaterial);
+  const deckLength = 2.08;
+  const deckHalfWidth = 0.39;
+  const thickness = 0.095;
+  const lengthSegments = 48;
+  const widthSegments = 12;
+  const vertices = [];
+  const uvs = [];
+  const indices = [];
+  const gridSize = (lengthSegments + 1) * (widthSegments + 1);
+
+  for (let surface = 0; surface < 2; surface++) {
+    for (let row = 0; row <= lengthSegments; row++) {
+      const t = row / lengthSegments;
+      const longitudinal = t * 2 - 1;
+      const endProgress = Math.max(0, (Math.abs(longitudinal) - 0.68) / 0.32);
+      const kickHeight = endProgress * endProgress * (longitudinal < 0 ? 0.14 : 0.105);
+      const halfWidth = deckHalfWidth * (1 - 0.19 * Math.pow(Math.abs(longitudinal), 5));
+      for (let column = 0; column <= widthSegments; column++) {
+        const across = column / widthSegments * 2 - 1;
+        const y = 0.04 + across * across * 0.055 + kickHeight - surface * thickness;
+        vertices.push(across * halfWidth, y, longitudinal * deckLength / 2);
+        uvs.push(column / widthSegments, 1 - t);
+      }
+    }
+  }
+
+  const topStart = indices.length;
+  for (let row = 0; row < lengthSegments; row++) {
+    for (let column = 0; column < widthSegments; column++) {
+      const a = row * (widthSegments + 1) + column;
+      const b = a + 1;
+      const c = a + widthSegments + 1;
+      const d = c + 1;
+      indices.push(a, c, b, b, c, d);
+    }
+  }
+  const topCount = indices.length - topStart;
+  const bottomStart = indices.length;
+  for (let row = 0; row < lengthSegments; row++) {
+    for (let column = 0; column < widthSegments; column++) {
+      const a = gridSize + row * (widthSegments + 1) + column;
+      const b = a + 1;
+      const c = a + widthSegments + 1;
+      const d = c + 1;
+      indices.push(a, b, c, b, d, c);
+    }
+  }
+  const bottomCount = indices.length - bottomStart;
+  const sideStart = indices.length;
+  const addSide = (topA, topB, bottomB, bottomA) => {
+    const start = vertices.length / 3;
+    for (const [index, u, v] of [[topA, 0, 0], [topB, 1, 0], [bottomB, 1, 1], [bottomA, 0, 1]]) {
+      vertices.push(vertices[index * 3], vertices[index * 3 + 1], vertices[index * 3 + 2]);
+      uvs.push(u, v);
+    }
+    indices.push(start, start + 1, start + 2, start, start + 2, start + 3);
+  };
+  for (let row = 0; row < lengthSegments; row++) {
+    const left = row * (widthSegments + 1);
+    const right = left + widthSegments;
+    addSide(left, left + widthSegments + 1, gridSize + left + widthSegments + 1, gridSize + left);
+    addSide(right + widthSegments + 1, right, gridSize + right, gridSize + right + widthSegments + 1);
+  }
+  for (let column = 0; column < widthSegments; column++) {
+    const front = lengthSegments * (widthSegments + 1) + column;
+    const back = column;
+    addSide(front, front + 1, gridSize + front + 1, gridSize + front);
+    addSide(back + 1, back, gridSize + back, gridSize + back + 1);
+  }
+
+  const deckGeo = new THREE.BufferGeometry();
+  deckGeo.setAttribute("position", new THREE.Float32BufferAttribute(vertices, 3));
+  deckGeo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+  deckGeo.setIndex(indices);
+  deckGeo.addGroup(topStart, topCount, 0);
+  deckGeo.addGroup(bottomStart, bottomCount, 1);
+  deckGeo.addGroup(sideStart, indices.length - sideStart, 2);
+  deckGeo.computeVertexNormals();
+  deckGeo.computeBoundingSphere();
+
+  const deckMaterials = [
+    new THREE.MeshStandardMaterial({ map: gripTapeTexture, roughness: 0.98 }),
+    new THREE.MeshStandardMaterial({ map: null, roughness: 0.82, side: THREE.DoubleSide }),
+    new THREE.MeshStandardMaterial({ map: woodPlyTexture, roughness: 0.74, side: THREE.DoubleSide }),
+  ];
+  const deck = new THREE.Mesh(deckGeo, deckMaterials);
   deck.castShadow = true;
   deck.receiveShadow = true;
   group.add(deck);
 
-  const graphicDarkMaterial = new THREE.MeshStandardMaterial({ color: "#222724", roughness: 0.82 });
-  const addGraphicShape = (shape, material, y) => {
-    const mesh = new THREE.Mesh(new THREE.ShapeGeometry(shape), material);
-    mesh.geometry.rotateX(-Math.PI / 2);
-    mesh.position.y = y;
-    mesh.castShadow = false;
-    mesh.receiveShadow = false;
-    group.add(mesh);
-    return mesh;
-  };
-  const roundedPanel = (width, length, radius) => {
-    const shape = new THREE.Shape();
-    const x = width / 2;
-    const z = length / 2;
-    shape.moveTo(-x + radius, -z);
-    shape.lineTo(x - radius, -z);
-    shape.quadraticCurveTo(x, -z, x, -z + radius);
-    shape.lineTo(x, z - radius);
-    shape.quadraticCurveTo(x, z, x - radius, z);
-    shape.lineTo(-x + radius, z);
-    shape.quadraticCurveTo(-x, z, -x, z - radius);
-    shape.lineTo(-x, -z + radius);
-    shape.quadraticCurveTo(-x, -z, -x + radius, -z);
-    return shape;
-  };
-  const graphicWidth = 0.455;
-  const graphicLength = 1.605;
   const graphicCanvas = document.createElement("canvas");
   graphicCanvas.width = 512;
   graphicCanvas.height = 1792;
@@ -569,47 +759,44 @@ function makeBoard() {
   drawDeckGraphic(graphicContext, colors.decks[selectedDeck]);
   const graphicTexture = new THREE.CanvasTexture(graphicCanvas);
   graphicTexture.colorSpace = THREE.SRGBColorSpace;
-  const graphicGeometry = new THREE.ShapeGeometry(roundedPanel(graphicWidth, graphicLength, 0.17));
-  const positions = graphicGeometry.attributes.position;
-  const uvs = graphicGeometry.attributes.uv;
-  for (let i = 0; i < positions.count; i++) {
-    uvs.setXY(
-      i,
-      (positions.getX(i) + graphicWidth / 2) / graphicWidth,
-      (positions.getY(i) + graphicLength / 2) / graphicLength,
-    );
-  }
-  graphicGeometry.rotateX(-Math.PI / 2);
-  const graphic = new THREE.Mesh(
-    graphicGeometry,
-    new THREE.MeshStandardMaterial({ map: graphicTexture, roughness: 0.82 }),
-  );
-  graphic.position.y = 0.091;
-  graphic.castShadow = false;
-  graphic.receiveShadow = false;
-  group.add(graphic);
+  deckMaterials[1].map = graphicTexture;
+  deckMaterials[1].needsUpdate = true;
 
   const truckMaterial = materials.darkSteel;
+  const wheelMaterials = [];
   for (const z of [-0.59, 0.59]) {
-    box(group, [0.55, 0.045, 0.09], [0, -0.095, z], truckMaterial);
-    box(group, [0.18, 0.055, 0.12], [0, -0.135, z], materials.steel);
-    for (const x of [-0.39, 0.39]) {
-      const wheelMaterial = new THREE.MeshStandardMaterial({ color: colors.wheels[selectedWheels].color, roughness: 0.55 });
-      wheels.push(cylinder(group, 0.125, 0.125, 0.105, [x, -0.13, z], wheelMaterial, [0, 0, Math.PI / 2], 20));
-      wheels.push(cylinder(group, 0.045, 0.045, 0.108, [x * 1.01, -0.13, z], materials.steel, [0, 0, Math.PI / 2], 16));
+    box(group, [0.48, 0.035, 0.24], [0, -0.085, z], truckMaterial, { castShadow: false });
+    cylinder(group, 0.045, 0.045, 0.68, [0, -0.145, z], truckMaterial, [0, 0, Math.PI / 2], 12);
+    cylinder(group, 0.055, 0.045, 0.09, [0, -0.085, z], materials.steel, [0, 0, 0], 10);
+    cylinder(group, 0.025, 0.025, 0.12, [0, -0.105, z], materials.darkSteel, [0, 0, 0], 8);
+    for (const x of [-0.17, 0.17]) {
+      const screw = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.014, 0.014, 0.012, 8),
+        materials.steel,
+      );
+      screw.position.set(x, 0.06, z);
+      group.add(screw);
     }
-    for (const x of [-0.22, 0.22]) {
-      const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.012, 8), materials.steel);
-      bolt.rotation.x = Math.PI / 2;
-      bolt.position.set(x, 0.092, z);
-      group.add(bolt);
+    for (const x of [-0.39, 0.39]) {
+      const wheelMaterial = new THREE.MeshStandardMaterial({ color: colors.wheels[selectedWheels].color, roughness: 0.48 });
+      wheelMaterials.push(wheelMaterial);
+      wheels.push(cylinder(group, 0.13, 0.13, 0.11, [x, -0.16, z], wheelMaterial, [0, 0, Math.PI / 2], 24));
+      cylinder(group, 0.035, 0.035, 0.02, [x * 1.15, -0.16, z], materials.steel, [0, 0, Math.PI / 2], 12);
+      const sidewall = new THREE.Mesh(
+        new THREE.TorusGeometry(0.083, 0.006, 5, 16),
+        materials.steel,
+      );
+      sidewall.rotation.y = Math.PI / 2;
+      sidewall.position.set(x * 1.14, -0.16, z);
+      sidewall.castShadow = false;
+      group.add(sidewall);
     }
   }
-  group.userData.deckMaterial = deckMaterial;
   group.userData.updateGraphic = (style) => {
     drawDeckGraphic(graphicContext, style);
     graphicTexture.needsUpdate = true;
   };
+  group.userData.wheelMaterials = wheelMaterials;
   group.userData.wheels = wheels;
   return group;
 }
@@ -617,13 +804,9 @@ function makeBoard() {
 function applyBoardStyle() {
   const style = colors.decks[selectedDeck];
   for (const board of [lobbyBoard, rideBoard]) {
-    board.userData.deckMaterial.color.set(style.color);
     board.userData.updateGraphic(style);
-    for (let i = 0; i < board.children.length; i++) {
-      const child = board.children[i];
-      if (child.geometry?.type === "CylinderGeometry" && child.geometry.parameters.radiusTop > 0.1) {
-        child.material.color.set(colors.wheels[selectedWheels].color);
-      }
+    for (const wheelMaterial of board.userData.wheelMaterials) {
+      wheelMaterial.color.set(colors.wheels[selectedWheels].color);
     }
   }
   $("#board-name").textContent = style.name;
@@ -642,6 +825,168 @@ const rideBoard = makeBoard();
 rideBoard.position.set(0, -1.35, -0.7);
 rideBoard.rotation.set(0, 0, 0);
 player.add(rideBoard);
+
+function makeRiderLegs() {
+  const makeWovenTexture = (base, thread) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 128;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Could not create the rider fabric texture.");
+    context.fillStyle = base;
+    context.fillRect(0, 0, 128, 128);
+    context.lineWidth = 1;
+    for (let offset = -128; offset < 256; offset += 6) {
+      context.strokeStyle = thread;
+      context.beginPath();
+      context.moveTo(offset, 0);
+      context.lineTo(offset + 128, 128);
+      context.stroke();
+    }
+    let state = 75421;
+    for (let i = 0; i < 1400; i++) {
+      state = (state * 1664525 + 1013904223) >>> 0;
+      const x = state % 128;
+      state = (state * 1664525 + 1013904223) >>> 0;
+      const y = state % 128;
+      context.fillStyle = state & 1 ? "rgba(255,255,255,.07)" : "rgba(0,0,0,.08)";
+      context.fillRect(x, y, 1, 1);
+    }
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+    texture.repeat.set(2, 2);
+    return texture;
+  };
+  const pantsMaterial = new THREE.MeshStandardMaterial({
+    map: makeWovenTexture("#344d6a", "rgba(193,207,222,.09)"),
+    roughness: 0.98,
+  });
+  const seamMaterial = new THREE.MeshStandardMaterial({ color: "#506985", roughness: 0.98 });
+  const stitchMaterial = new THREE.MeshStandardMaterial({ color: "#8da0b4", roughness: 0.98 });
+  const pocketMaterial = new THREE.MeshStandardMaterial({ color: "#2c415b", roughness: 0.98 });
+  const shoeMaterial = new THREE.MeshStandardMaterial({
+    map: makeWovenTexture("#8e8d82", "rgba(230,225,207,.07)"),
+    roughness: 0.86,
+  });
+  const shoeAccent = new THREE.MeshStandardMaterial({ color: "#687471", roughness: 0.82 });
+  const soleMaterial = new THREE.MeshStandardMaterial({ color: "#363835", roughness: 0.96 });
+  const laceMaterial = new THREE.MeshStandardMaterial({ color: "#aaa99c", roughness: 0.9 });
+
+  const makeLeg = (x, z, footYaw) => {
+    const root = new THREE.Group();
+    root.position.set(x, -0.4, z);
+    root.scale.setScalar(0.91);
+    player.add(root);
+    cylinder(root, 0.125, 0.103, 0.46, [0, -0.22, 0], pantsMaterial, [0, 0, 0], 16);
+    const outerSide = x < 0 ? -1 : 1;
+    box(root, [0.008, 0.28, 0.004], [outerSide * 0.07, -0.23, -0.102], seamMaterial, { castShadow: false });
+    box(root, [0.003, 0.26, 0.003], [outerSide * 0.055, -0.23, -0.112], stitchMaterial, { castShadow: false });
+    box(root, [0.066, 0.078, 0.006], [0, -0.105, -0.122], pocketMaterial, { castShadow: false });
+    box(root, [0.068, 0.003, 0.003], [0, -0.066, -0.126], stitchMaterial, { castShadow: false });
+    box(root, [0.003, 0.072, 0.003], [-0.032, -0.105, -0.126], stitchMaterial, { castShadow: false });
+    box(root, [0.003, 0.072, 0.003], [0.032, -0.105, -0.126], stitchMaterial, { castShadow: false });
+
+    const knee = new THREE.Group();
+    knee.position.y = -0.44;
+    root.add(knee);
+    const kneeShape = new THREE.Mesh(
+      new THREE.SphereGeometry(1, 14, 10),
+      pantsMaterial,
+    );
+    kneeShape.scale.set(0.102, 0.12, 0.09);
+    kneeShape.position.set(0, -0.025, 0);
+    knee.add(kneeShape);
+    const shin = cylinder(knee, 0.102, 0.072, 0.4, [0, -0.2, 0], pantsMaterial, [0, 0, 0], 16);
+    const cuff = cylinder(knee, 0.074, 0.075, 0.065, [0, -0.38, 0], seamMaterial, [0, 0, 0], 16);
+
+    const foot = new THREE.Group();
+    foot.position.set(0, -0.39, 0);
+    foot.rotation.y = footYaw;
+    knee.add(foot);
+    const makeShoePart = (material, scale, position) => {
+      const mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 18, 12), material);
+      mesh.scale.set(...scale);
+      mesh.position.set(...position);
+      mesh.castShadow = false;
+      mesh.receiveShadow = true;
+      foot.add(mesh);
+      return mesh;
+    };
+    makeShoePart(soleMaterial, [0.13, 0.027, 0.185], [0, -0.095, -0.025]);
+    makeShoePart(shoeMaterial, [0.118, 0.06, 0.17], [0, -0.037, -0.028]);
+    makeShoePart(shoeMaterial, [0.104, 0.044, 0.075], [0, -0.025, -0.14]);
+    box(foot, [0.014, 0.034, 0.11], [0.113, -0.012, -0.035], shoeAccent, { castShadow: false });
+    box(foot, [0.014, 0.034, 0.11], [-0.113, -0.012, -0.035], shoeAccent, { castShadow: false });
+    box(foot, [0.065, 0.012, 0.085], [0, 0.017, 0.105], shoeAccent, { castShadow: false });
+    for (let lace = 0; lace < 3; lace++) {
+      const laceBar = box(
+        foot,
+        [0.07, 0.006, 0.009],
+        [0, 0.022, -0.092 + lace * 0.032],
+        laceMaterial,
+        { castShadow: false },
+      );
+      laceBar.rotation.y = lace % 2 ? -0.32 : 0.32;
+    }
+    return { root, knee, foot, shin, cuff };
+  };
+
+  return {
+    front: makeLeg(-0.13, -0.93, 1.14),
+    rear: makeLeg(0.13, -0.18, 1.52),
+  };
+}
+const riderLegs = makeRiderLegs();
+
+const particleCount = 180;
+const particlePositions = new Float32Array(particleCount * 3);
+const particleVelocities = Array.from({ length: particleCount }, () => new THREE.Vector3());
+const particleLife = new Float32Array(particleCount);
+const particleGeometry = new THREE.BufferGeometry();
+particleGeometry.setAttribute("position", new THREE.BufferAttribute(particlePositions, 3));
+const particleMaterial = new THREE.PointsMaterial({
+  color: "#d8d1bc",
+  size: 0.09,
+  transparent: true,
+  opacity: 0.72,
+  depthWrite: false,
+  sizeAttenuation: true,
+});
+const particles = new THREE.Points(particleGeometry, particleMaterial);
+particles.frustumCulled = false;
+scene.add(particles);
+
+function spawnDust(count = 8, intensity = 1, origin = player.position, drop = 1.42) {
+  for (let i = 0; i < particleCount && count > 0; i++, count--) {
+    if (particleLife[i] > 0) continue;
+    particleLife[i] = 0.55 + Math.random() * 0.5;
+    particlePositions[i * 3] = origin.x + (Math.random() - 0.5) * 0.7;
+    particlePositions[i * 3 + 1] = origin.y - drop + Math.random() * 0.12;
+    particlePositions[i * 3 + 2] = origin.z + (Math.random() - 0.5) * 0.7;
+    particleVelocities[i].set(
+      (Math.random() - 0.5) * 0.9 * intensity - velocity.x * 0.12,
+      0.25 + Math.random() * 0.45,
+      (Math.random() - 0.5) * 0.9 * intensity - velocity.z * 0.12,
+    );
+  }
+  particleGeometry.attributes.position.needsUpdate = true;
+}
+
+function updateParticles(delta) {
+  for (let i = 0; i < particleCount; i++) {
+    if (particleLife[i] <= 0) continue;
+    particleLife[i] -= delta;
+    if (particleLife[i] <= 0) {
+      particlePositions[i * 3 + 1] = -100;
+      continue;
+    }
+    particlePositions[i * 3] += particleVelocities[i].x * delta;
+    particlePositions[i * 3 + 1] += particleVelocities[i].y * delta;
+    particlePositions[i * 3 + 2] += particleVelocities[i].z * delta;
+    particleVelocities[i].y -= 0.7 * delta;
+  }
+  particleGeometry.attributes.position.needsUpdate = true;
+}
 
 function buildPark() {
   box(scene, [340, 0.7, 340], [0, -0.38, 0], materials.grass, { castShadow: false });
@@ -810,6 +1155,142 @@ function buildVillage() {
       addTree(-145, offset, 1.08 + (i % 3) * 0.12, 760 + i, false);
       addTree(145, offset, 1.05 + (i % 2) * 0.16, 790 + i, false);
     }
+  }
+}
+
+function addRoadBetween(startX, startZ, endX, endZ, width) {
+  const deltaX = endX - startX;
+  const deltaZ = endZ - startZ;
+  const road = box(
+    scene,
+    [width, 0.045, Math.hypot(deltaX, deltaZ)],
+    [(startX + endX) / 2, -0.005, (startZ + endZ) / 2],
+    materials.asphalt,
+    { castShadow: false, receiveShadow: false },
+  );
+  road.rotation.y = Math.atan2(deltaX, deltaZ);
+  return road;
+}
+
+function makeDowntownFacade() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 128;
+  canvas.height = 256;
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("Could not create the downtown facade texture.");
+  context.fillStyle = "#b8b2a1";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  for (let row = 0; row < 8; row++) {
+    for (let column = 0; column < 4; column++) {
+      const x = 10 + column * 30;
+      const y = 10 + row * 30;
+      context.fillStyle = (row + column) % 4 === 0 ? "#e5bd70" : "#526e75";
+      context.fillRect(x, y, 18, 19);
+      context.fillStyle = "rgba(240, 233, 207, 0.45)";
+      context.fillRect(x + 2, y + 2, 14, 2);
+    }
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+function buildDowntown() {
+  const facadeTexture = makeDowntownFacade();
+  const cityFacadeMaterials = ["#d0c3a9", "#a9b5ad", "#bf8e70"].map((color) => (
+    new THREE.MeshStandardMaterial({ color, map: facadeTexture, roughness: 0.92 })
+  ));
+  const roofMaterials = [materials.darkConcrete, materials.brick, materials.green];
+
+  box(scene, [120, 0.06, 100], [-85, -0.03, -105], materials.concrete, { castShadow: false });
+  addRoadBetween(-23, -38, -73, -66, 12);
+  box(scene, [12, 0.045, 82], [-73, -0.005, -109], materials.asphalt, { castShadow: false, receiveShadow: false });
+  box(scene, [128, 0.045, 11], [-75, -0.005, -91], materials.asphalt, { castShadow: false, receiveShadow: false });
+  box(scene, [12, 0.045, 54], [-119, -0.005, -119], materials.asphalt, { castShadow: false, receiveShadow: false });
+  box(scene, [12, 0.045, 54], [-29, -0.005, -119], materials.asphalt, { castShadow: false, receiveShadow: false });
+  for (let x = -132; x <= -18; x += 16) {
+    box(scene, [7, 0.012, 0.12], [x, 0.025, -91], materials.paint, { castShadow: false, receiveShadow: false });
+  }
+  for (let z = -143; z <= -61; z += 13) {
+    box(scene, [0.12, 0.012, 6], [-73, 0.025, z], materials.paint, { castShadow: false, receiveShadow: false });
+  }
+  addRoadBetween(22, -91, 62, -72, 9);
+
+  box(scene, [34, 0.08, 34], [-73, 0.025, -113], materials.concrete, { castShadow: false });
+  box(scene, [30, 0.06, 28], [-73, 0.09, -113], materials.darkConcrete, { castShadow: false });
+  box(scene, [0.3, 0.11, 24], [-73, 0.14, -113], materials.orange, { castShadow: false });
+  box(scene, [24, 0.22, 1.2], [-73, 0.2, -113], materials.brick);
+  box(scene, [1.2, 0.22, 16], [-84, 0.2, -113], materials.brick);
+  box(scene, [1.2, 0.22, 16], [-62, 0.2, -113], materials.brick);
+  addRail(-73, 0, -117, 8, 0.68, 0);
+  addRail(-83, 0, -106, 6, 0.48, Math.PI / 2);
+  addGroundLabel("CITY PLAZA", -73, -128, 9, 0.035);
+  addGroundLabel("DOWNTOWN", -73, -72, 10, 0.035);
+
+  const buildings = [
+    { x: -98, z: -132, w: 17, d: 17, h: 12, color: 0 },
+    { x: -98, z: -104, w: 16, d: 17, h: 17, color: 1 },
+    { x: -98, z: -72, w: 17, d: 15, h: 10, color: 2 },
+    { x: -48, z: -134, w: 18, d: 17, h: 20, color: 1 },
+    { x: -48, z: -104, w: 17, d: 17, h: 15, color: 2 },
+    { x: -48, z: -72, w: 18, d: 15, h: 11, color: 0 },
+    { x: -97, z: -148, w: 23, d: 9, h: 9, color: 2 },
+    { x: -97, z: -62, w: 23, d: 8, h: 8, color: 0 },
+  ];
+  for (const [index, building] of buildings.entries()) {
+    const geometry = new THREE.BoxGeometry(building.w, building.h, building.d);
+    const facade = cityFacadeMaterials[building.color];
+    const roof = roofMaterials[index % roofMaterials.length];
+    const mesh = new THREE.Mesh(geometry, [facade, facade, roof, roof, facade, facade]);
+    mesh.position.set(building.x, building.h / 2, building.z);
+    mesh.castShadow = false;
+    mesh.receiveShadow = true;
+    scene.add(mesh);
+    villageColliders.push({
+      x: building.x,
+      z: building.z,
+      halfWidth: building.w / 2 + 0.6,
+      halfDepth: building.d / 2 + 0.6,
+    });
+    box(scene, [building.w + 0.5, 0.35, building.d + 0.5], [building.x, building.h + 0.1, building.z], materials.darkSteel, {
+      castShadow: false,
+      receiveShadow: false,
+    });
+  }
+}
+
+function buildRiverfront() {
+  const waterMaterial = new THREE.MeshStandardMaterial({
+    color: "#5c9293",
+    roughness: 0.32,
+    metalness: 0.12,
+  });
+  const boardwalkMaterial = new THREE.MeshStandardMaterial({ color: "#b28a60", roughness: 0.92 });
+  box(scene, [180, 0.025, 13], [66, -0.016, -157], waterMaterial, { castShadow: false, receiveShadow: false });
+  box(scene, [154, 0.1, 55], [66, 0.015, -119], materials.concrete, { castShadow: false });
+  box(scene, [120, 0.06, 44], [66, 0.095, -119], materials.darkConcrete, { castShadow: false });
+  for (let x = 8; x <= 124; x += 5) {
+    box(scene, [0.08, 0.018, 43], [x, 0.14, -119], boardwalkMaterial, { castShadow: false, receiveShadow: false });
+  }
+  box(scene, [126, 0.08, 1.1], [66, 0.2, -141], materials.brick, { castShadow: false });
+  box(scene, [126, 0.08, 1.1], [66, 0.2, -97], materials.brick, { castShadow: false });
+  addRail(66, 0, -139, 112, 0.88, 0);
+  addRoadBetween(-11, -91, 22, -91, 10);
+  addGroundLabel("RIVERFRONT", 66, -104, 11, 0.17);
+
+  for (const x of [18, 46, 74, 102, 130]) {
+    cylinder(scene, 0.09, 0.14, 4.8, [x, 2.4, -101], materials.darkSteel, [0, 0, 0], 10);
+    const lantern = new THREE.Mesh(
+      new THREE.SphereGeometry(0.19, 10, 8),
+      new THREE.MeshBasicMaterial({ color: "#f6d69a" }),
+    );
+    lantern.position.set(x, 4.65, -101);
+    scene.add(lantern);
+  }
+  for (const x of [30, 66, 102]) {
+    box(scene, [5.2, 0.15, 0.6], [x, 0.55, -108], materials.brick);
+    box(scene, [0.14, 0.55, 0.14], [x - 2.2, 0.28, -108], materials.darkSteel);
+    box(scene, [0.14, 0.55, 0.14], [x + 2.2, 0.28, -108], materials.darkSteel);
   }
 }
 
@@ -1028,6 +1509,8 @@ function addRail(x, y, z, length, height, rotation = 0) {
 
 buildPark();
 buildVillage();
+buildDowntown();
+buildRiverfront();
 applyBoardStyle();
 
 const deckSwatches = $("#deck-swatches");
@@ -1074,12 +1557,23 @@ function resumeGame() {
 }
 
 $("#start-button").addEventListener("click", () => {
+  initAudio();
+  score = 0;
+  comboTime = 0;
+  sessionTime = 0;
+  $("#trick-score").textContent = "0";
   gameStarted = true;
+  $("#game-root").classList.add("is-playing");
+  $(".vignette").classList.add("hidden");
   $("#lobby").classList.add("hidden");
   $("#game-hud").classList.remove("hidden");
   $("#game-toast").classList.remove("hidden");
   player.position.copy(PLAYER_SPAWN);
+  currentAreaId = getMapArea(player.position.x, player.position.z).id;
+  $("#hud-district").textContent = getMapArea(player.position.x, player.position.z).name;
   velocity.set(0, 0, 0);
+  pushCooldown = 0;
+  pushStrokeTime = 1;
   verticalSpeed = 0;
   grounded = true;
   jumpCount = 0;
@@ -1087,6 +1581,7 @@ $("#start-button").addEventListener("click", () => {
   jumpBufferTime = 0;
   coyoteTime = 0;
   olliePop = 0;
+  jumpHoldTime = 0;
   landingCompression = 0;
   tricksThisAir.clear();
   trickAnimations.length = 0;
@@ -1096,6 +1591,9 @@ $("#start-button").addEventListener("click", () => {
   rideBoard.position.y = -1.35;
   rideBoard.rotation.set(0, 0, 0);
   camera.rotation.set(0, 0, 0);
+  camera.position.set(0, 0, 0);
+  camera.position.set(0, 0, 0);
+  cameraShake = 0;
   renderer.domElement.requestPointerLock();
 });
 $("#leave-game").addEventListener("click", showPause);
@@ -1103,11 +1601,15 @@ $("#resume-button").addEventListener("click", resumeGame);
 $("#lobby-button").addEventListener("click", () => {
   paused = false;
   gameStarted = false;
+  $("#game-root").classList.remove("is-playing");
+  $(".vignette").classList.remove("hidden");
   $("#pause-screen").classList.add("hidden");
   $("#game-hud").classList.add("hidden");
   $("#lobby").classList.remove("hidden");
   player.position.copy(PLAYER_SPAWN);
   velocity.set(0, 0, 0);
+  pushCooldown = 0;
+  pushStrokeTime = 1;
   verticalSpeed = 0;
   grounded = true;
   jumpCount = 0;
@@ -1115,6 +1617,7 @@ $("#lobby-button").addEventListener("click", () => {
   jumpBufferTime = 0;
   coyoteTime = 0;
   olliePop = 0;
+  jumpHoldTime = 0;
   landingCompression = 0;
   tricksThisAir.clear();
   trickAnimations.length = 0;
@@ -1246,13 +1749,44 @@ function requestJump() {
   if (grounded || coyoteTime > 0 || activeGrind) performJump();
 }
 
+function initAudio() {
+  if (audioContext) {
+    if (audioContext.state === "suspended") audioContext.resume();
+    return;
+  }
+  audioContext = new (window.AudioContext || window.webkitAudioContext)();
+  masterGain = audioContext.createGain();
+  masterGain.gain.value = 0.16;
+  masterGain.connect(audioContext.destination);
+}
+
+function playTone(frequency, duration, type = "sine", volume = 0.25, slide = 0) {
+  if (!audioContext || !masterGain) return;
+  const now = audioContext.currentTime;
+  const oscillator = audioContext.createOscillator();
+  const gain = audioContext.createGain();
+  oscillator.type = type;
+  oscillator.frequency.setValueAtTime(frequency, now);
+  if (slide) oscillator.frequency.exponentialRampToValueAtTime(Math.max(20, frequency + slide), now + duration);
+  gain.gain.setValueAtTime(volume, now);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+  oscillator.connect(gain);
+  gain.connect(masterGain);
+  oscillator.start(now);
+  oscillator.stop(now + duration);
+}
+
 function performJump() {
+  initAudio();
+  playTone(95, 0.16, "triangle", 0.22, 125);
+  cameraShake = Math.max(cameraShake, 0.08);
   if (activeGrind) finishGrind();
-  verticalSpeed = 7.6 + Math.min(velocity.length() * 0.13, 2.2);
+  verticalSpeed = 8.2 + Math.min(velocity.length() * 0.13, 2.2);
   grounded = false;
   coyoteTime = 0;
   jumpBufferTime = 0;
-  olliePop = 0.18;
+  jumpHoldTime = JUMP_HOLD_DURATION;
+  olliePop = OLLIE_POP_DURATION;
   landingCompression = 0;
   jumpCount++;
   $("#game-toast").textContent = "OLLIE!";
@@ -1299,6 +1833,8 @@ function advanceTrickAnimations(delta) {
       const comboMultiplier = 1 + (tricksThisAir.size - 1) * 0.5;
       pendingTrickScore += Math.round(trick.points * comboMultiplier);
       completedTricks.unshift(trick.label);
+      comboTime = 2.8;
+      playTone(trick.axis === "roll" ? 220 : 180, 0.09, "square", 0.12, 180);
       trickAnimations.splice(i, 1);
       completed = true;
       continue;
@@ -1356,6 +1892,8 @@ function startGrind(rail = findGrindRail()) {
   ).applyAxisAngle(new THREE.Vector3(0, 1, 0), rail.rotation);
 
   activeGrind = { rail, direction, speed: THREE.MathUtils.clamp(Math.abs(projectedSpeed), 3, 9) };
+  initAudio();
+  playTone(145, 0.12, "triangle", 0.13, -40);
   grindDistance = 0;
   grounded = false;
   verticalSpeed = 0;
@@ -1386,6 +1924,10 @@ function finishGrind() {
 }
 
 function updatePlayer(delta) {
+  camera.getWorldDirection(cameraDirection);
+  const lookingDown = cameraDirection.y < -0.34;
+  riderLegs.front.root.visible = lookingDown;
+  riderLegs.rear.root.visible = lookingDown;
   if (!gameStarted || paused) return;
   if (grounded) coyoteTime = 0.12;
   else coyoteTime = Math.max(0, coyoteTime - delta);
@@ -1419,20 +1961,40 @@ function updatePlayer(delta) {
   } else {
     if (steer) {
       const speedFactor = Math.min(1, velocity.length() / 2.5);
-      const turnRate = grounded ? speedFactor * (1.05 + Math.min(velocity.length(), 8) * 0.075) : 0.28;
+      const turnRate = grounded ? speedFactor * (0.62 + Math.min(velocity.length(), 10) * 0.065) : 0.24;
       player.rotation.y -= steer * turnRate * delta;
     }
     const forward = new THREE.Vector3(0, 0, -1).applyAxisAngle(
       new THREE.Vector3(0, 1, 0),
       player.rotation.y,
     );
-    if (forwardInput) {
-      const alongSpeed = velocity.dot(forward);
-      const acceleration = pushing ? 10 : 7;
-      const longitudinalAcceleration = forwardInput > 0
-        ? acceleration
-        : alongSpeed > 0.25 ? -Math.min(14, alongSpeed * 5) : -4.5;
-      velocity.addScaledVector(forward, longitudinalAcceleration * delta);
+    if (forwardInput > 0 && grounded) {
+      pushCooldown -= delta;
+      if (pushCooldown <= 0) {
+        pushCooldown = pushing ? 0.68 : 0.78;
+        pushStrokeTime = 0;
+      }
+      const previousPushTime = pushStrokeTime;
+      pushStrokeTime = Math.min(PUSH_STROKE_DURATION, pushStrokeTime + delta);
+      if (previousPushTime < PUSH_CONTACT_TIME && pushStrokeTime >= PUSH_CONTACT_TIME) {
+        velocity.addScaledVector(forward, pushing ? 1.08 : 0.78);
+        const pushPoint = new THREE.Vector3(0.55, 0, -0.18)
+          .applyAxisAngle(new THREE.Vector3(0, 1, 0), player.rotation.y)
+          .add(player.position);
+        spawnDust(5, 0.4, pushPoint, 1.61);
+        cameraShake = Math.max(cameraShake, 0.025);
+        playTone(76, 0.07, "triangle", 0.05, -16);
+      }
+    } else {
+      pushCooldown = 0;
+      pushStrokeTime = 1;
+      if (forwardInput < 0 && grounded) {
+        const alongSpeed = velocity.dot(forward);
+        const longitudinalAcceleration = alongSpeed > 0.25
+          ? -Math.min(14, alongSpeed * 5)
+          : -4.5;
+        velocity.addScaledVector(forward, longitudinalAcceleration * delta);
+      }
     }
     if (grounded) {
       const gradient = terrainGradient(player.position.x, player.position.z);
@@ -1443,13 +2005,19 @@ function updatePlayer(delta) {
     }
 
     const lateral = velocity.clone().addScaledVector(forward, -velocity.dot(forward));
-    velocity.addScaledVector(lateral, Math.pow(0.985, delta * 60) - 1);
-    const rollingResistance = forwardInput ? 0.9994 : 0.9975;
+    velocity.addScaledVector(lateral, Math.pow(0.99, delta * 60) - 1);
+    const rollingResistance = forwardInput > 0 ? 0.9997 : 0.999;
     velocity.multiplyScalar(Math.pow(rollingResistance, delta * 60));
     const maxSpeed = pushing ? 11.5 : 8.5;
     if (velocity.length() > maxSpeed) velocity.setLength(maxSpeed);
-    player.position.x += velocity.x * delta;
-    player.position.z += velocity.z * delta;
+    const horizontalDistance = velocity.length() * delta;
+    const horizontalSteps = Math.max(1, Math.ceil(horizontalDistance / MOTION_SUBSTEP));
+    const horizontalDelta = delta / horizontalSteps;
+    for (let step = 0; step < horizontalSteps; step++) {
+      player.position.x += velocity.x * horizontalDelta;
+      player.position.z += velocity.z * horizontalDelta;
+      resolveVillageCollisions();
+    }
   }
   resolveVillageCollisions();
   player.position.x = THREE.MathUtils.clamp(player.position.x, -WORLD_LIMIT, WORLD_LIMIT);
@@ -1457,31 +2025,56 @@ function updatePlayer(delta) {
 
   const floor = terrainHeight(player.position.x, player.position.z) + 1.65;
   if (!grounded) {
-    if (!activeGrind) verticalSpeed -= 19.5 * delta;
-    player.position.y += verticalSpeed * delta;
+    if (!activeGrind) {
+      const verticalSteps = Math.max(1, Math.ceil(delta / MOTION_SUBSTEP));
+      const verticalDelta = delta / verticalSteps;
+      for (let step = 0; step < verticalSteps && !grounded; step++) {
+        if (jumpHoldTime > 0 && keys.has("Space") && verticalSpeed > 0) {
+          verticalSpeed += JUMP_HOLD_ACCELERATION * verticalDelta;
+          jumpHoldTime = Math.max(0, jumpHoldTime - verticalDelta);
+        } else {
+          jumpHoldTime = 0;
+        }
+        verticalSpeed -= JUMP_GRAVITY * verticalDelta;
+        player.position.y += verticalSpeed * verticalDelta;
+
+        const subFloor = terrainHeight(player.position.x, player.position.z) + 1.65;
+        if (player.position.y <= subFloor) {
+          player.position.y = subFloor;
+          if (verticalSpeed < -1) {
+            landingCompression = Math.min(1, -verticalSpeed / 8);
+            cameraShake = Math.max(cameraShake, landingCompression * 0.15);
+            spawnDust(18, 1.4);
+            playTone(58, 0.18, "triangle", 0.18 + landingCompression * 0.12, -25);
+          }
+          verticalSpeed = 0;
+          grounded = true;
+          jumpHoldTime = 0;
+          if (jumpCount > 0) {
+            const landingScore = Math.round(100 + velocity.length() * 18 + pendingTrickScore);
+            score += landingScore;
+            $("#trick-score").textContent = score.toLocaleString();
+            if (score > bestScore) {
+              bestScore = score;
+              localStorage.setItem("concrete-dreams-best", String(bestScore));
+            }
+            if (completedTricks.length) {
+              $("#game-toast").textContent = `${completedTricks.join(" + ")}  +${landingScore}`;
+              $("#game-toast").classList.remove("hidden");
+            }
+            jumpCount = 0;
+            pendingTrickScore = 0;
+            completedTricks.length = 0;
+            tricksThisAir.clear();
+            trickAnimations.length = 0;
+          }
+          break;
+        }
+      }
+    }
     if (!activeGrind && velocity.length() > 1.5) {
       const rail = findGrindRail(true);
       if (rail) startGrind(rail);
-    }
-    if (player.position.y <= floor) {
-      player.position.y = floor;
-      if (verticalSpeed < -1) landingCompression = Math.min(1, -verticalSpeed / 8);
-      verticalSpeed = 0;
-      grounded = true;
-      if (jumpCount > 0) {
-        const landingScore = Math.round(100 + velocity.length() * 18 + pendingTrickScore);
-        score += landingScore;
-        $("#trick-score").textContent = score.toLocaleString();
-        if (completedTricks.length) {
-          $("#game-toast").textContent = `${completedTricks.join(" + ")}  +${landingScore}`;
-          $("#game-toast").classList.remove("hidden");
-        }
-        jumpCount = 0;
-        pendingTrickScore = 0;
-        completedTricks.length = 0;
-        tricksThisAir.clear();
-        trickAnimations.length = 0;
-      }
     }
   } else {
     const currentTerrain = floor - 1.65;
@@ -1499,6 +2092,7 @@ function updatePlayer(delta) {
       verticalSpeed = Math.min(8, horizontalSpeed * 0.62);
       grounded = false;
       jumpCount = Math.max(1, jumpCount);
+      spawnDust(10, 1.2);
     } else if (rampLipDrop > 0.08 && horizontalSpeed > 2) {
       const directionX = velocity.x / horizontalSpeed;
       const directionZ = velocity.z / horizontalSpeed;
@@ -1526,11 +2120,16 @@ function updatePlayer(delta) {
   }
   jumpBufferTime = Math.max(0, jumpBufferTime - delta);
   olliePop = Math.max(0, olliePop - delta);
-  landingCompression = Math.max(0, landingCompression - delta * 8);
+  landingCompression *= Math.exp(-delta * 11);
+  if (landingCompression < 0.01) landingCompression = 0;
   if (grounded && jumpBufferTime > 0) performJump();
+  const ollieProgress = 1 - olliePop / OLLIE_POP_DURATION;
+  const ollieEnvelope = Math.sin(Math.PI * THREE.MathUtils.clamp(ollieProgress, 0, 1));
   const speed = Math.round(velocity.length() * 3.6);
   $("#speed-value").textContent = String(speed).padStart(2, "0");
   $("#speed-bar").style.width = `${Math.min(100, speed / 36)}%`;
+  const trickLabel = $(".trick-label");
+  if (trickLabel) trickLabel.textContent = `SESSION SCORE · BEST ${bestScore.toLocaleString()}`;
   const lateralSpeed = velocity.x * Math.cos(player.rotation.y) - velocity.z * Math.sin(player.rotation.y);
   const boardLean = THREE.MathUtils.clamp(-steer * 0.1 - lateralSpeed * 0.02, -0.25, 0.25);
   if (grounded || trickPose.completed) rideBoard.rotation.z = boardLean;
@@ -1544,20 +2143,122 @@ function updatePlayer(delta) {
   const slope = gradient.x * boardForward.x + gradient.y * boardForward.z;
   const boardPitch = grounded
     ? Math.atan(slope) + landingCompression * 0.08
-    : -verticalSpeed * 0.022 + olliePop;
-  rideBoard.position.y = -1.35 - landingCompression * 0.08;
+    : -verticalSpeed * 0.022 + ollieEnvelope * 0.12;
+  rideBoard.position.y = -1.35 - landingCompression * 0.08 + ollieEnvelope * 0.045;
   rideBoard.rotation.x = THREE.MathUtils.damp(rideBoard.rotation.x, boardPitch, 5, delta);
   const grindYaw = activeGrind ? activeGrind.rail.rotation + Math.PI / 2 - player.rotation.y : 0;
   rideBoard.rotation.y = grindYaw + (grounded ? 0 : trickPose.yaw);
   const rollingSpeed = activeGrind ? activeGrind.speed : velocity.dot(boardForward);
   for (const wheel of rideBoard.userData.wheels) wheel.rotateY(-rollingSpeed * delta / 0.125);
+
+  const smoothPush = (start, end, value) => {
+    const t = THREE.MathUtils.clamp((value - start) / (end - start), 0, 1);
+    return t * t * (3 - 2 * t);
+  };
+  const pushProgress = THREE.MathUtils.clamp(pushStrokeTime / PUSH_STROKE_DURATION, 0, 1);
+  const activePush = grounded && forwardInput > 0;
+  const liftPose = activePush
+    ? smoothPush(0, 0.18, pushProgress) * (1 - smoothPush(0.2, 0.48, pushProgress))
+    : 0;
+  const plantPose = activePush
+    ? smoothPush(0.3, 0.53, pushProgress) * (1 - smoothPush(0.84, 1, pushProgress))
+    : 0;
+  const pushTravel = activePush
+    ? smoothPush(0.52, 0.82, pushProgress) * plantPose
+    : 0;
+  const rearLeg = riderLegs.rear;
+  rearLeg.root.position.y = THREE.MathUtils.damp(
+    rearLeg.root.position.y,
+    -0.4 - plantPose * 0.3 + liftPose * 0.08,
+    14,
+    delta,
+  );
+  rearLeg.root.position.z = THREE.MathUtils.damp(
+    rearLeg.root.position.z,
+    -0.18 + plantPose * 0.38 + pushTravel * 0.12 + liftPose * 0.02,
+    14,
+    delta,
+  );
+  rearLeg.root.rotation.x = THREE.MathUtils.damp(rearLeg.root.rotation.x, -plantPose * 0.06, 12, delta);
+  rearLeg.root.rotation.z = THREE.MathUtils.damp(rearLeg.root.rotation.z, plantPose * 0.32, 12, delta);
+  rearLeg.knee.position.y = THREE.MathUtils.damp(rearLeg.knee.position.y, -0.44 - plantPose * 0.05, 14, delta);
+  rearLeg.shin.scale.y = THREE.MathUtils.damp(rearLeg.shin.scale.y, 1 + plantPose * 0.43, 14, delta);
+  rearLeg.shin.position.y = -0.2 * rearLeg.shin.scale.y;
+  rearLeg.cuff.position.y = -0.38 * rearLeg.shin.scale.y;
+  rearLeg.foot.position.y = THREE.MathUtils.damp(rearLeg.foot.position.y, -0.39 - plantPose * 0.22, 14, delta);
+  rearLeg.knee.rotation.x = THREE.MathUtils.damp(
+    rearLeg.knee.rotation.x,
+    -liftPose * 0.28 - plantPose * 0.14,
+    12,
+    delta,
+  );
+  rearLeg.knee.rotation.z = THREE.MathUtils.damp(rearLeg.knee.rotation.z, plantPose * 0.25, 12, delta);
+  rearLeg.foot.rotation.x = THREE.MathUtils.damp(
+    rearLeg.foot.rotation.x,
+    liftPose * 0.08 + plantPose * 0.2,
+    12,
+    delta,
+  );
+  rearLeg.foot.rotation.z = THREE.MathUtils.damp(rearLeg.foot.rotation.z, -plantPose * 0.57, 12, delta);
+  riderLegs.front.knee.rotation.x = THREE.MathUtils.damp(
+    riderLegs.front.knee.rotation.x,
+    grounded ? 0 : -0.08,
+    10,
+    delta,
+  );
+
+  sessionTime += delta;
+  comboTime = Math.max(0, comboTime - delta);
+  dustTimer -= delta;
+  if (grounded && velocity.length() > 3.2 && forwardInput && dustTimer <= 0) {
+    spawnDust(2, 0.65);
+    dustTimer = 0.08;
+  }
+
+  const targetFov = settings.fov + Math.min(7, velocity.length() * 0.55);
+  const lookDownZoom = THREE.MathUtils.smoothstep(-cameraDirection.y, 0.34, 0.82) * 3.5;
+  camera.fov = THREE.MathUtils.damp(camera.fov, targetFov - lookDownZoom, 5, delta);
+  camera.updateProjectionMatrix();
+  const rideSpeed = velocity.length();
+  const pushSquat = plantPose * 0.035;
+  const cameraBob = grounded && rideSpeed > 1
+    ? Math.sin(sessionTime * (7 + rideSpeed * 0.55)) * Math.min(0.028, rideSpeed * 0.003)
+    : 0;
+  camera.position.y = THREE.MathUtils.damp(camera.position.y, cameraBob - pushSquat, 10, delta);
+  rideCameraRoll = THREE.MathUtils.damp(rideCameraRoll, -steer * Math.min(0.035, rideSpeed * 0.004), 7, delta);
+  cameraShake *= Math.exp(-delta * 12);
+  if (cameraShake < 0.002) cameraShake = 0;
+  camera.rotation.z = rideCameraRoll + (cameraShake
+    ? (Math.random() - 0.5) * cameraShake
+    : 0);
+}
+
+function getMapArea(x, z) {
+  return mapAreas.find((area) => (
+    x >= area.minX && x <= area.maxX && z >= area.minZ && z <= area.maxZ
+  )) || outskirtsArea;
+}
+
+function enterMapArea(area) {
+  if (!gameStarted || currentAreaId === area.id) return;
+  currentAreaId = area.id;
+  $("#hud-district").textContent = area.name;
+  const banner = $("#area-banner");
+  banner.style.setProperty("--area-color", area.color);
+  $("#area-banner-name").textContent = area.name;
+  $("#area-banner-subtitle").textContent = area.subtitle;
+  banner.classList.remove("show");
+  void banner.offsetWidth;
+  banner.classList.add("show");
+  playTone(440, 0.18, "sine", 0.1, 150);
+  window.setTimeout(() => playTone(660, 0.16, "sine", 0.08, 100), 110);
 }
 
 function drawMinimap() {
   const context = minimapContext;
   const size = MINIMAP_SIZE;
-  const margin = 12;
-  const scale = (size - margin * 2) / (WORLD_LIMIT * 2);
+  const margin = 11;
+  const scale = (size - margin * 2) / (MAP_EXTENT * 2);
   const project = (x, z) => [size / 2 + x * scale, size / 2 + z * scale];
   const drawRect = (x, z, width, depth, color) => {
     const [left, top] = project(x - width / 2, z - depth / 2);
@@ -1565,55 +2266,107 @@ function drawMinimap() {
     context.fillStyle = color;
     context.fillRect(left, top, right - left, bottom - top);
   };
-  const drawRoad = (x1, z1, x2, z2, width, color) => {
+  const drawRoad = (x1, z1, x2, z2, width, color = "#c8c0a9") => {
     const [startX, startY] = project(x1, z1);
     const [endX, endY] = project(x2, z2);
     context.strokeStyle = color;
-    context.lineWidth = width * scale;
+    context.lineWidth = Math.max(1.3, width * scale);
     context.lineCap = "round";
     context.beginPath();
     context.moveTo(startX, startY);
     context.lineTo(endX, endY);
     context.stroke();
   };
+  const drawLabel = (text, x, z, color = "#eee4cc") => {
+    const [labelX, labelY] = project(x, z);
+    context.fillStyle = color;
+    context.font = "700 5.5px ui-monospace, monospace";
+    context.textAlign = "center";
+    context.textBaseline = "middle";
+    context.fillText(text, labelX, labelY);
+  };
 
   context.clearRect(0, 0, size, size);
-  context.fillStyle = "#79856f";
+  context.fillStyle = "#313c37";
   context.fillRect(0, 0, size, size);
-  drawRect(0, 0, 92, 70, "#646d60");
-  drawRect(107, 0, 99, 164, "#879078");
+  context.save();
+  context.beginPath();
+  context.rect(margin, margin, size - margin * 2, size - margin * 2);
+  context.clip();
 
-  for (const x of [62, 92, 122, 152]) drawRoad(x, -78, x, 78, 6.5, "#b8b39f");
-  for (const z of [-72, -48, -24, 0, 24, 48, 72]) drawRoad(58, z, 156, z, z === 0 ? 9.5 : 6.5, "#b8b39f");
+  for (let x = -150; x <= 150; x += 30) {
+    drawRoad(x, -MAP_EXTENT, x, MAP_EXTENT, 0.35, "rgba(221,225,199,.045)");
+  }
+  for (let z = -150; z <= 150; z += 30) {
+    drawRoad(-MAP_EXTENT, z, MAP_EXTENT, z, 0.35, "rgba(221,225,199,.045)");
+  }
 
-  context.strokeStyle = "#d8d0b8";
-  context.lineWidth = 1.5;
+  drawRect(0, 0, 98, 82, "#536453");
+  drawRect(-85, -105, 120, 100, "#686c61");
+  drawRect(66, -119, 154, 55, "#68695d");
+  drawRect(66, -157, 180, 13, "#477b7d");
+  drawRect(107, 0, 99, 164, "#777e6b");
+  for (const x of [62, 92, 122, 152]) drawRoad(x, -78, x, 78, 6.5);
+  for (const z of [-72, -48, -24, 0, 24, 48, 72]) {
+    drawRoad(58, z, 156, z, z === 0 ? 9.5 : 6.5);
+  }
+  drawRoad(-73, -150, -73, -68, 12, "#c4bca6");
+  for (const x of [-119, -29]) drawRoad(x, -146, x, -92, 12, "#c4bca6");
+  drawRoad(-140, -91, -10, -91, 9, "#c4bca6");
+  drawRoad(-23, -38, -73, -66, 12, "#c4bca6");
+  drawRoad(-11, -91, 22, -91, 10, "#c4bca6");
+  drawRoad(22, -91, 62, -72, 9, "#c4bca6");
+
+  context.strokeStyle = "rgba(232, 224, 194, .8)";
+  context.lineWidth = 1;
   const [parkLeft, parkTop] = project(-45, -33);
   const [parkRight, parkBottom] = project(45, 33);
   context.strokeRect(parkLeft, parkTop, parkRight - parkLeft, parkBottom - parkTop);
-  drawRect(0, -3.5, 4.2, 2.5, "#bdc0b1");
-  drawRect(-8, -8, 4, 3.6, "#d7d0bc");
-  drawRect(8, -10.5, 3.2, 4.4, "#d7d0bc");
-  drawRect(0, 23, 11.6, 16, "#a9aa9a");
+  drawRect(0, -3.5, 4.2, 2.5, "#c8c8b7");
+  drawRect(-8, -8, 4, 3.6, "#ddd4bd");
+  drawRect(8, -10.5, 3.2, 4.4, "#ddd4bd");
+  drawRect(0, 23, 11.6, 16, "#aaa995");
+  drawRect(-73, -113, 34, 34, "#999783");
+  drawRect(-73, -113, 30, 28, "#777c70");
+  for (const building of [
+    [-98, -132, 17, 17], [-98, -104, 16, 17], [-98, -72, 17, 15],
+    [-48, -134, 18, 17], [-48, -104, 17, 17], [-48, -72, 18, 15],
+    [-97, -148, 23, 9], [-97, -62, 23, 8],
+  ]) drawRect(building[0], building[1], building[2], building[3], "#a98167");
 
   for (const x of [77, 107, 137]) {
     for (const z of [-60, -36, -12, 12, 36, 60]) {
       if (x === 107 && z === 12) continue;
-      drawRect(x, z, x === 107 && z === -12 ? 12 : 9.5, x === 107 && z === -12 ? 9.5 : 8.5, "#b58064");
+      drawRect(x, z, x === 107 && z === -12 ? 12 : 9.5, x === 107 && z === -12 ? 9.5 : 8.5, "#a98268");
     }
   }
   drawRect(107, 12, 20, 18, "#c5c6b7");
+  for (const x of [18, 46, 74, 102, 130]) drawRect(x, -101, 2.4, 2.4, "#e1bc76");
 
-  context.fillStyle = "#f3dfb2";
-  context.font = "700 8px ui-monospace, monospace";
-  context.textAlign = "center";
-  context.textBaseline = "middle";
-  const [parkLabelX, parkLabelY] = project(0, -27);
-  context.fillText("PARK", parkLabelX, parkLabelY);
-  const [villageLabelX, villageLabelY] = project(107, 4);
-  context.fillText("VILLAGE", villageLabelX, villageLabelY);
+  for (const area of mapAreas) {
+    const [left, top] = project(area.minX, area.minZ);
+    const [right, bottom] = project(area.maxX, area.maxZ);
+    context.strokeStyle = area.id === currentAreaId ? area.color : "rgba(240,232,207,.24)";
+    context.lineWidth = area.id === currentAreaId ? 1.5 : 0.7;
+    context.setLineDash(area.id === currentAreaId ? [3, 2] : []);
+    context.strokeRect(left, top, right - left, bottom - top);
+  }
+  context.setLineDash([]);
+
+  drawLabel("EAST YARD", 0, -28);
+  drawLabel("DOWNTOWN", -73, -135);
+  drawLabel("RIVERFRONT", 66, -127);
+  drawLabel("OLD TOWN", 107, 82);
+  drawLabel("OPEN COUNTRY", -73, 118);
+  drawLabel("PLAZA", -73, -112, "#fff1bd");
+  drawLabel("PARK", 0, -3, "#fff1bd");
 
   const [playerX, playerY] = project(player.position.x, player.position.z);
+  const pulse = 4.5 + Math.sin(sessionTime * 5) * 1.1;
+  context.beginPath();
+  context.arc(playerX, playerY, pulse, 0, Math.PI * 2);
+  context.fillStyle = "rgba(240,90,53,.28)";
+  context.fill();
   context.save();
   context.translate(playerX, playerY);
   context.rotate(-player.rotation.y);
@@ -1621,26 +2374,21 @@ function drawMinimap() {
   context.strokeStyle = "#fff4df";
   context.lineWidth = 1.4;
   context.beginPath();
-  context.moveTo(0, -7);
-  context.lineTo(5, 5);
-  context.lineTo(0, 3);
-  context.lineTo(-5, 5);
+  context.moveTo(0, -6);
+  context.lineTo(4.5, 4);
+  context.lineTo(0, 2.5);
+  context.lineTo(-4.5, 4);
   context.closePath();
   context.fill();
   context.stroke();
+  context.restore();
   context.restore();
 
   context.strokeStyle = "rgba(245, 239, 218, 0.75)";
   context.lineWidth = 1;
   context.strokeRect(0.5, 0.5, size - 1, size - 1);
 
-  const district = Math.abs(player.position.x) < 46 && Math.abs(player.position.z) < 35
-    ? "EAST YARD"
-    : player.position.x > 55 && Math.abs(player.position.z) < 85
-      ? "VILLAGE"
-      : "OPEN WORLD";
-  const districtLabel = $("#hud-district");
-  if (districtLabel && districtLabel.textContent !== district) districtLabel.textContent = district;
+  if (gameStarted) enterMapArea(getMapArea(player.position.x, player.position.z));
 }
 
 let menuTime = 0;
@@ -1648,6 +2396,15 @@ let minimapTimer = 0;
 function animate() {
   requestAnimationFrame(animate);
   const delta = Math.min(clock.getDelta(), 0.04);
+  updateParticles(delta);
+  sky.position.set(player.position.x, 0, player.position.z);
+  sunDisc.position.set(player.position.x - 82, 68, player.position.z - 140);
+  sunlight.target.position.set(player.position.x, player.position.y, player.position.z);
+  sunlight.position.set(
+    player.position.x - 12,
+    player.position.y + 19,
+    player.position.z + 9,
+  );
   if (!gameStarted) {
     menuTime += delta;
     lobbyBoard.rotation.y += delta * 0.22;

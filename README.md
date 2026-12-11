@@ -15,6 +15,6 @@ Download and extract the [offline game ZIP](https://github.com/gitman-web/skate-
 - Choose a deck and wheel color in the lobby; your loadout carries into the game.
 - Click **Drop In**, then click the world to capture the mouse.
 - **W** push, **S** brake/reverse, **A/D** steer, **mouse** look, **Space** ollie, **Q** kickflip, and **E** 360 shuvit in the air or snap onto a nearby rail. Ollie over a rail to catch it; **Shift** pushes faster and **Esc** pauses. Land tricks to score.
-- Skate beyond the open East Yard skatepark to explore the village streets and square. The minimap shows your position and the skatepark; houses block your path, so follow the roads.
+- Ride connected roads between the East Yard skatepark, Downtown plaza, Riverfront boardwalk, Old Town village, and open country. The district map marks each neighborhood and your position; buildings block your path, so follow the streets.
 - The half-pipe sits inside East Yard. Build speed across its flat and carve toward either coping to launch.
 - Open **Settings** in the lobby to adjust look sensitivity, field of view, and vertical look.

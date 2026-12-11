@@ -78,10 +78,15 @@
           </div>
           <div class="game-toast" id="game-toast">CLICK TO RIDE <span>·</span> ESC TO PAUSE</div>
           <div class="game-controls">W/S PUSH · A/D STEER · SPACE OLLIE · Q KICKFLIP · E SHUVIT / GRIND</div>
-          <aside class="minimap-panel" aria-label="Village and skatepark minimap">
-            <div class="minimap-heading"><span>LOCAL MAP</span><span>N ↑</span></div>
-            <canvas id="minimap-canvas" width="220" height="220" aria-label="Map showing your location, village, and East Yard skatepark"></canvas>
-            <div class="minimap-legend"><span><i class="map-player-dot"></i> YOU</span><span><i class="map-park-dot"></i> PARK</span></div>
+          <div class="area-banner" id="area-banner" aria-live="polite">
+            <span class="area-banner-kicker">NOW ROLLING THROUGH</span>
+            <strong id="area-banner-name">EAST YARD</strong>
+            <span class="area-banner-subtitle" id="area-banner-subtitle">THE SKATEPARK</span>
+          </div>
+          <aside class="minimap-panel" aria-label="Map of skatepark, downtown, riverfront, and old town">
+            <div class="minimap-heading"><span>DISTRICT MAP</span><span>N ↑</span></div>
+            <canvas id="minimap-canvas" width="220" height="220" aria-label="Map showing your location and four connected districts"></canvas>
+            <div class="minimap-legend"><span><i class="map-player-dot"></i> YOU</span><span><i class="map-park-dot"></i> SPOTS</span></div>
           </aside>
         </section>
       </main>
